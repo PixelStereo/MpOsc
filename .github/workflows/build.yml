@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' && github.run_id) || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 jobs:
   desktop:
     name: ${{ matrix.platform }}
@@ -36,6 +40,7 @@ jobs:
           modules: qtmultimedia
           cache: true
       - uses: actions/setup-python@v5
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         with:
           python-version: '3.11'
       - uses: ilammy/msvc-dev-cmd@v1
@@ -48,7 +53,7 @@ jobs:
           cmake --build build --config Release --parallel 4
           ctest --test-dir build -C Release --output-on-failure
       - name: Package and test macOS
-        if: runner.os == 'macOS'
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
@@ -80,7 +85,7 @@ jobs:
           ditto -x -k "$archive" "$RUNNER_TEMP/mposc-smoke"
           PATH=/usr/bin:/bin NYXMAP_MEDIAPIPE_DELEGATE=cpu "$RUNNER_TEMP/mposc-smoke/$app_name.app/Contents/MacOS/$app_name" --check-mediapipe
       - name: Package and test Windows
-        if: runner.os == 'Windows'
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -130,7 +135,9 @@ jobs:
           $process = Start-Process -FilePath $exe -WorkingDirectory $clean -ArgumentList '--check-mediapipe' -Wait -PassThru
           if ($process.ExitCode) { throw "Installed app self-test failed: $($process.ExitCode)" }
       - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         with:
+          compression-level: 0
           name: MpOsc-${{ matrix.platform }}
           path: |
             dist/MpOsc-macos-*.zip
