@@ -63,6 +63,9 @@ def bundle_python(folder):
             # MediaPipe only uses OpenCV for drawing and encoding the setup preview.
             wheel_dir = managed / "wheelhouse"
             wheel_dir.mkdir()
+            # OpenCV 4.11 calls the legacy scikit-build CMaker API.
+            build_constraints = managed / "opencv-build-constraints.txt"
+            build_constraints.write_text("scikit-build==0.18.1\n", encoding="utf-8")
             build_env = {
                 **os.environ, "ENABLE_CONTRIB": "1", "ENABLE_HEADLESS": "0",
                 "CMAKE_BUILD_PARALLEL_LEVEL": "4", "MACOSX_DEPLOYMENT_TARGET": "14.0",
@@ -76,8 +79,9 @@ def bundle_python(folder):
                 )),
             }
             # Build against the bundled interpreter, regardless of the host Python version.
-            subprocess.run([*uv, "run", "--no-project", "--python", str(python), "--with", "pip",
-                            "--", "python", "-m", "pip", "wheel", "--no-deps", "--no-binary",
+            subprocess.run([*uv, "run", "--no-project", "--python", str(python), "--with", "pip>=25.3",
+                            "--", "python", "-m", "pip", "wheel", "--no-deps",
+                            "--build-constraint", str(build_constraints), "--no-binary",
                             "opencv-contrib-python", "opencv-contrib-python==4.11.0.86",
                             "--wheel-dir", str(wheel_dir)], env=build_env, check=True)
             wheels = list(wheel_dir.glob("opencv_contrib_python-*.whl"))
