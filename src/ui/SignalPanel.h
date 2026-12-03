@@ -88,7 +88,6 @@ private:
 
     pxs::devices::Devices devices;
     pxs::dmx::Sender dmx;
-    std::vector<pxs::dmx::Output> dmxOutputs;
     QLineEdit *search;
     QTreeWidget *table, *pinnedTable;
     pxs::filterview::FilterEditor *editor;

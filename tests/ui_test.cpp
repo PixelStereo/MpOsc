@@ -221,15 +221,19 @@ private slots:
     {
         QUdpSocket receiver;
         QVERIFY(receiver.bind(QHostAddress::LocalHost, 0));
+        pxs::devices::Devices devices;
+        auto out = *pxs::core::device::defaultEndpoint(pxs::devices::Kind::Osc);
+        out.host = "127.0.0.1";
+        out.port = receiver.localPort();
+        const quint64 endpoint = devices.addEndpoint(out);
+        QVERIFY(endpoint);
         pxs::devices::Device mixer;
         mixer.kind = pxs::devices::Kind::Osc;
         mixer.name = "Mixer";
-        mixer.host = "127.0.0.1";
-        mixer.port = receiver.localPort();
         pxs::devices::Address fader;
         fader.path = "/strip/1/fader";
         mixer.addresses = {fader};
-        pxs::devices::Devices devices;
+        mixer.patches = {pxs::core::device::Patch{endpoint, pxs::devices::Direction::Out, 1, 1, 1}};
         const auto id = devices.add(mixer);
         QVERIFY(id);
         QSettings settings;

@@ -36,15 +36,14 @@ QString signalText(SignalType type, bool angle, double value);
 // Where a value is on a bar that runs from `minimum` to `maximum` (0 to 1000 for a measure, 0 to 2 for a count, the degrees of an angle)
 int signalLevel(SignalType type, bool angle, int minimum, int maximum, double value);
 
-// One signal's chain, running on pxs-core's filters (through pxs-qt's InteractionProcessor): its value goes in, the filtered
-// value comes out
+// One signal's chain, running on pxs-core's filters (pxs::core::filter::Chain): its value goes in, the filtered value comes out
 class SignalFilter {
 public:
     void setChain(FilterChain chain) { it.filters = std::move(chain); }
     const FilterChain &chain() const { return it.filters; }
     // A new value of the signal, `dt` seconds after the last; the value after the chain
     double step(double raw, double dt);
-    void reset() { processor.reset(); }
+    void reset() { runtime = pxs::core::filter::Chain(); }
     // The value after each filter of the chain, as pxs-core gives it: shown for the signal being looked at only
     void setTraced(bool on) { trace = on; }
     bool traced() const { return trace; }
@@ -52,6 +51,7 @@ public:
 
 private:
     Interaction it;
-    InteractionProcessor processor;
+    pxs::core::filter::Chain runtime;
+    std::vector<pxs::core::filter::StageView> views; // the stages of `it`, handed over each step
     bool trace = false;
 };
