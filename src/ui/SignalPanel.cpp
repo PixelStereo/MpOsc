@@ -443,18 +443,22 @@ void SignalPanel::familyMenu(const QString &family, const QPoint &globalPosition
 
 void SignalPanel::restoreDevices(const QSettings &settings)
 {
-    dmxOutputs.clear();
-    const auto outputs = QJsonDocument::fromJson(settings.value("devices/dmx").toByteArray()).array();
-    for (const auto &entry : outputs) dmxOutputs.push_back(pxs::dmx::Output::fromJson(entry.toObject()));
     devices.fromJson(QJsonDocument::fromJson(settings.value("devices/registry").toByteArray()).object());
+    if (devices.dmxOutputs().empty()) { // outputs saved before they were kept with the devices
+        std::vector<pxs::dmx::Output> legacy;
+        const auto outputs = QJsonDocument::fromJson(settings.value("devices/dmx").toByteArray()).array();
+        for (const auto &entry : outputs) legacy.push_back(pxs::dmx::Output::fromJson(entry.toObject()));
+        if (!legacy.empty()) devices.setDmxOutputs(legacy);
+    }
     updateDeviceReferences();
     submitDmx();
 }
 
 void SignalPanel::submitDmx()
 {
-    dmx.follow(dmxOutputs);
-    dmx.submit(pxs::dmx::route(devices.dmxUniverses(), dmxOutputs));
+    const auto &outputs = devices.dmxOutputs();
+    dmx.follow(outputs);
+    dmx.submit(pxs::dmx::toWire(devices.dmxUniverses(), outputs));
 }
 
 void SignalPanel::showDevices()
@@ -465,15 +469,12 @@ void SignalPanel::showDevices()
     auto *tabs = new QTabWidget;
     tabs->addTab(new pxs::devices::DevicesPanel(&devices), QStringLiteral("Devices"));
     auto *outputs = new pxs::dmx::OutputsPanel;
-    outputs->setMappingShown(true);
     outputs->setDefaultSourceName(QStringLiteral("MpOsc"));
     outputs->setStateSource([this](quint64 id) { return dmx.state(id); });
-    outputs->setOutputs({dmxOutputs.begin(), dmxOutputs.end()});
+    outputs->setOutputs({devices.dmxOutputs().begin(), devices.dmxOutputs().end()});
     connect(outputs, &pxs::dmx::OutputsPanel::outputsChanged, &dialog, [this](const auto &updated) {
-        dmxOutputs.assign(updated.begin(), updated.end());
-        QJsonArray saved;
-        for (const auto &output : dmxOutputs) saved.append(output.toJson());
-        QSettings().setValue("devices/dmx", QJsonDocument(saved).toJson(QJsonDocument::Compact));
+        devices.setDmxOutputs({updated.begin(), updated.end()});
+        QSettings().setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
         submitDmx();
     });
     tabs->addTab(outputs, QStringLiteral("DMX Outputs"));
