@@ -43,7 +43,7 @@ public:
     const FilterChain &chain() const { return it.filters; }
     // A new value of the signal, `dt` seconds after the last; the value after the chain
     double step(double raw, double dt);
-    void reset() { chain = pxs::core::filter::Chain(); }
+    void reset() { runtime = pxs::core::filter::Chain(); }
     // The value after each filter of the chain, as pxs-core gives it: shown for the signal being looked at only
     void setTraced(bool on) { trace = on; }
     bool traced() const { return trace; }
@@ -51,7 +51,7 @@ public:
 
 private:
     Interaction it;
-    pxs::core::filter::Chain chain;
+    pxs::core::filter::Chain runtime;
     std::vector<pxs::core::filter::StageView> views; // the stages of `it`, handed over each step
     bool trace = false;
 };

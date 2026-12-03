@@ -61,19 +61,19 @@ QVariant signalValue(SignalType type, double value)
 
 double SignalFilter::step(double raw, double dt)
 {
-    chain.input(raw);
+    runtime.input(raw);
     views.resize(it.filters.size());
     for (size_t i = 0; i < it.filters.size(); ++i) {
         const InteractionStage &f = it.filters[i];
         views[i] = {f.kind, f.enabled, f.a, f.b, f.c, f.d, f.op, &f.curve.keys};
     }
-    return chain.step(views, dt).value_or(raw);
+    return runtime.step(views, dt).value_or(raw);
 }
 
 const std::vector<double> &SignalFilter::afterEach() const
 {
     static const std::vector<double> none;
-    const auto &stages = chain.stageOutputs();
+    const auto &stages = runtime.stageOutputs();
     return trace && stages.size() == it.filters.size() ? stages : none; // a chain just changed: nothing until its next step
 }
 
