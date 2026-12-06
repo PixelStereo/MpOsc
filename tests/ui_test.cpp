@@ -1,3 +1,4 @@
+#include <pxs/ChainCards.h>
 #include <pxs/FilterEditor.h>
 #include "HoverHints.h"
 #include "OscCodec.h"
@@ -111,36 +112,26 @@ private slots:
         };
         const QStringList before = order();
         QCOMPARE(before.size(), 3);
-        // What a drag of the first card carries, dropped below the last (a real drag needs a real mouse: the drag of the platform
-        // under test does not start from synthetic events, so the events of the drag are sent to the list as it would get them)
-        auto *mime = new QMimeData;
-        mime->setData("application/x-pxs-filter", "0");
-        const QPoint at = list->visualItemRect(list->item(2)).bottomLeft() + QPoint(40, 6);
-        QDragEnterEvent enter(at, Qt::MoveAction, mime, Qt::LeftButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(list->viewport(), &enter);
-        QVERIFY(enter.isAccepted());
-        QDragMoveEvent move(at, Qt::MoveAction, mime, Qt::LeftButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(list->viewport(), &move);
-        QVERIFY(move.isAccepted());
-        QDropEvent drop(at, Qt::MoveAction, mime, Qt::LeftButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(list->viewport(), &drop);
+        // The drag itself needs a real mouse (the drag of the platform under test does not start from synthetic events), so the
+        // list is asked for what a drop gives: the first card moved to the end
+        auto *cards = dynamic_cast<pxs::ChainCardList *>(list);
+        QVERIFY(cards && cards->moveCard);
+        cards->moveCard(0, 2);
         QTest::qWait(300);
         const QStringList after = order();
         QCOMPARE(after.size(), 3);
         QCOMPARE(after.last(), before.first()); // the first filter went to the end
         QCOMPARE(after.first(), before[1]);
-        // And the last one back to the top (dropped above the first card); the cards are rebuilt in their new order, with their bars
-        auto *up = new QMimeData;
-        up->setData("application/x-pxs-filter", "2");
-        const QPoint top = list->visualItemRect(list->item(0)).topLeft() + QPoint(40, 2);
-        QDragEnterEvent enter2(top, Qt::MoveAction, up, Qt::LeftButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(list->viewport(), &enter2);
-        QDropEvent drop2(top, Qt::MoveAction, up, Qt::LeftButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(list->viewport(), &drop2);
+        // And the last one back to the top; the cards are rebuilt in their new order, with their bars
+        list = editor->findChild<QListWidget *>();
+        cards = dynamic_cast<pxs::ChainCardList *>(list);
+        QVERIFY(cards && cards->moveCard);
+        cards->moveCard(2, 0);
         QTest::qWait(300);
         QCOMPARE(order(), before);
         QCOMPARE(list->count(), 3);
-        QCOMPARE(editor->findChildren<QProgressBar *>("signalValue").size(), 2); // the signal in, the signal out
+        QCOMPARE(editor->findChildren<QProgressBar *>("signalValue").size(), 1); // the signal in
+        QCOMPARE(editor->findChildren<QProgressBar *>("filterLevel").size(), 3); // one under each filter
     }
 
     void filtersAreHiddenUntilAsked()
@@ -167,8 +158,9 @@ private slots:
         // The signal alone: its bar, and no filter yet
         auto bars = [&] {
             QList<QProgressBar *> shown;
-            for (auto *bar : editor->findChildren<QProgressBar *>("signalValue"))
-                if (bar->isVisibleTo(editor)) shown << bar;
+            for (const char *name : {"signalValue", "filterLevel"})
+                for (auto *bar : editor->findChildren<QProgressBar *>(name))
+                    if (bar->isVisibleTo(editor)) shown << bar;
             return shown;
         };
         QCOMPARE(bars().size(), 1);

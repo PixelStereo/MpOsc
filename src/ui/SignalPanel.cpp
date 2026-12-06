@@ -2,7 +2,7 @@
 
 #include "Destinations.h"
 #include "OscCodec.h"
-#include <pxs/SignalMeter.h>
+#include "SignalMeter.h"
 #include <pxs/DeviceTargetMenu.h>
 #include <pxs/DevicesPanel.h>
 #include <pxs/OutputsPanel.h>
