@@ -15,12 +15,19 @@
 #include <QVariant>
 #include <QWidget>
 #include <functional>
+#include <memory>
 
 class FamilyItem;
 class QCheckBox;
+namespace pxs::devices {
+class DeviceManagerWindow;
+}
 namespace pxs::filterview {
 class FilterEditor;
 class SignalMeter;
+}
+namespace pxs::devicemanager {
+struct Context;
 }
 
 // The signal tables (pinned, then the others by family), a chain of filters per signal edited at the right of them, and
@@ -28,6 +35,7 @@ class SignalMeter;
 class SignalPanel : public QWidget {
 public:
     explicit SignalPanel(QWidget *parent = nullptr, const QString &deviceName = QStringLiteral("MpOsc"));
+    ~SignalPanel() override;
 
     QString filter() const;
     void setFilter(const QString &text);
@@ -37,6 +45,8 @@ public:
     void clear();
     // Whether OSC is armed: meters of enabled signals light up accordingly.
     void setSending(bool enabled);
+    // Opens the Device Manager, or raises it
+    void showDevices();
     void resetSent();
     void resetValues();
     // Filters and sends the signals of one MediaPipe result; returns the status line to show.
@@ -81,13 +91,18 @@ private:
     void showBadge(Row &row);
     void familyMenu(const QString &family, const QPoint &globalPosition);
 
-    void showDevices();
+    void buildDeviceManager();
+    void closeDeviceManager();
+    void saveDevices();
     void signalTargetMenu(const QString &address, const QPoint &position);
     void updateDeviceReferences();
     void submitDmx();
 
+    pxs::dmx::Sender dmx; // before the devices, which hold a pointer to it
     pxs::devices::Devices devices;
-    pxs::dmx::Sender dmx;
+    // The Device Manager, built when first asked for
+    std::unique_ptr<pxs::devicemanager::Context> deviceContext;
+    pxs::devices::DeviceManagerWindow *deviceWindow = nullptr;
     QLineEdit *search;
     QTreeWidget *table, *pinnedTable;
     pxs::filterview::FilterEditor *editor;

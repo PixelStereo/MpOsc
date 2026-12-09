@@ -4,6 +4,7 @@
 #include "OscCodec.h"
 #include "SignalFilters.h"
 #include "SignalPanel.h"
+#include <pxs/devicemanager/DmxPage.h>
 #include "Theme.h"
 
 #include <QJsonArray>
@@ -242,6 +243,42 @@ private slots:
         QCOMPARE(messages.size(), size_t(1));
         QCOMPARE(messages.front().address, QStringLiteral("/strip/1/fader"));
         QCOMPARE(messages.front().args.front().toDouble(), 0.75);
+    }
+
+    void theDeviceManagerShowsTheDmxOutputs()
+    {
+        pxs::dmx::Output output;
+        output.name = "Stage";
+        output.enabled = false;
+        {
+            pxs::devices::Devices devices;
+            devices.setDmxOutputs({output});
+            QSettings().setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
+        }
+        SignalPanel panel;
+        QPushButton *open = nullptr;
+        for (auto *button : panel.findChildren<QPushButton *>())
+            if (button->text().startsWith("Devices")) open = button;
+        QVERIFY(open);
+        open->click();
+        auto *page = panel.findChild<pxs::devicemanager::DmxPage *>();
+        QVERIFY(page);
+        QCOMPARE(page->outputs().size(), 1);
+        QCOMPARE(page->outputs().front().name, QStringLiteral("Stage"));
+
+        // Edited on the page: kept in the settings
+        auto edited = page->outputs();
+        edited.front().name = "Wings";
+        page->setOutputs(edited);
+        pxs::devices::Devices read;
+        QVERIFY(read.fromJson(QJsonDocument::fromJson(QSettings().value("devices/registry").toByteArray()).object()));
+        QCOMPARE(read.dmxOutputs().front().name, QStringLiteral("Wings"));
+
+        // A configuration read while the window is open closes it; the next one shows what was read
+        panel.restoreDevices(QSettings());
+        QVERIFY(!panel.findChild<pxs::devicemanager::DmxPage *>());
+        open->click();
+        QVERIFY(panel.findChild<pxs::devicemanager::DmxPage *>());
     }
 
     void whatAControlIsForIsSaidInTheStatusBar()

@@ -705,6 +705,14 @@ private:
         filtersAction->setToolTip("The filters of the selected signal, with the signal before and after each one");
         HoverHints::watch(view);
 
+        auto *window = bar->addMenu("&Window");
+        auto *deviceManager = window->addAction("Device Manager");
+        deviceManager->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_K)); // Command on a Mac
+        deviceManager->setShortcutContext(Qt::ApplicationShortcut); // also from the manager's own window
+        deviceManager->setToolTip("The devices signals can drive, and the DMX outputs");
+        HoverHints::watch(window);
+        connect(deviceManager, &QAction::triggered, this, [this] { signalPanel->showDevices(); });
+
         auto *about = bar->addMenu("&Help")->addAction("About MpOsc");
         about->setMenuRole(QAction::AboutRole);
         connect(about, &QAction::triggered, this, [this] {

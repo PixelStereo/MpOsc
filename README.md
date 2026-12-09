@@ -12,7 +12,7 @@
 
 On an **Apple Silicon Mac**, unzip and move MpOsc to Applications. On **Windows x64**, run the installer and launch MpOsc from the Start menu.
 
-Choose a video source, enter your OSC destinations, click the signals you want, then turn on **Send OSC**. Select a signal and press **Cmd+M** (**Ctrl+M** on Windows) to shape it with a chain of filters: each filter has its own bar under it, and the signal as it comes in sits above them, so you see what every step does. In the table, the bar is the signal and the amber line under it is what gets sent. Hover anything to read what it does, at the bottom right.
+Choose a video source, enter your OSC destinations, click the signals you want, then turn on **Send OSC**. Select a signal and press **Cmd+M** (**Ctrl+M** on Windows) to shape it with a chain of filters: each filter has its own bar under it, and the signal as it comes in sits above them, so you see what every step does. In the table, the bar is the signal and the amber line under it is what gets sent. Press **Cmd+K** (**Ctrl+K** on Windows) for the Device Manager: the devices a signal can drive, and the DMX outputs. Hover anything to read what it does, at the bottom right.
 
 Selecting **OMT**, **Syphon**, or **Spout** connects to the first sender that delivers a frame. Use **Choose sender…** to switch streams. The preview shows the source resolution and measured input FPS.
 
