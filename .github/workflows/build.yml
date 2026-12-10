@@ -155,8 +155,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - id: submodules
+        uses: PixelStereo/pxs-core/.github/actions/submodule-notes@main
+        continue-on-error: true
       - name: Publish release
         env:
+          SUBMODULE_NOTES: ${{ steps.submodules.outputs.notes }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -165,7 +169,7 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "MpOsc $GITHUB_REF_NAME"
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$SUBMODULE_NOTES" --title "MpOsc $GITHUB_REF_NAME"
           fi
 
   release-metadata:
