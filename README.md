@@ -2,7 +2,11 @@
 
 <h1 align="center">MpOsc</h1>
 
-**Turn movement into live OSC.** Use a camera, a video, OMT, Syphon on macOS or Spout on Windows to play your visuals, sound and lighting with your face, hands and body. Tracking runs on your machine.
+<p align="center"><strong>Your body is the controller.</strong><br>
+Play visuals, sound and lights with your face, hands and body: MpOsc turns what a camera sees into live OSC.<br>
+No suit, no sensors, no cloud: tracking runs on your machine.</p>
+
+## Download
 
 <!-- release-downloads:start -->
 **LATEST VERSION · [v0.4.4](https://github.com/PixelStereo/MpOsc/releases/tag/v0.4.4)**
@@ -10,15 +14,22 @@
 [![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple_Silicon-6b7787?style=for-the-badge&logo=apple&logoColor=white&labelColor=1a1c20)](https://github.com/PixelStereo/MpOsc/releases/download/v0.4.4/MpOsc-macos-arm64-v0.4.4.zip)&nbsp;&nbsp;[![Windows Installer](https://img.shields.io/badge/Windows-Installer-2b6fb6?style=for-the-badge&logo=windows&logoColor=white&labelColor=1a1c20)](https://github.com/PixelStereo/MpOsc/releases/download/v0.4.4/MpOsc-windows-x64-v0.4.4-Setup.exe)
 <!-- release-downloads:end -->
 
-On an **Apple Silicon Mac**, unzip and move MpOsc to Applications. On **Windows x64**, run the installer and launch MpOsc from the Start menu.
+## Move. It sends.
 
-Choose a video source, enter your OSC destinations, click the signals you want, then turn on **Send OSC**. Select a signal and press **Cmd+M** (**Ctrl+M** on Windows) to shape it with a chain of filters: each filter has its own bar under it, and the signal as it comes in sits above them, so you see what every step does. In the table, the bar is the signal and the amber line under it is what gets sent. Press **Cmd+K** (**Ctrl+K** on Windows) for the Device Manager: the devices a signal can drive, and the DMX outputs. Hover anything to read what it does, at the bottom right.
+- **🎥 Any picture in.** A camera, a video file, OMT, Syphon (macOS) or Spout (Windows). The preview shows the source resolution and the measured input frame rate.
+- **🖐 Pick what matters.** Track face, hands and body, click the signals you want, enter your OSC destinations, turn on **Send OSC**.
+- **🎛 Shape every signal.** Smooth, delay, hold, debounce, envelope… each signal has its own chain of filters, with a bar under every step so you see what it does.
+- **💡 Drive devices and DMX.** Press **Cmd+K** (**Ctrl+K** on Windows) for the Device Manager.
+- **📺 Show your work.** Publish **MpOsc Landmarks** over OMT or Syphon: annotated video, or landmarks alone on a transparent background.
+- **💾 Keep your setup** in a `.mposc` file.
 
-Selecting **OMT**, **Syphon**, or **Spout** connects to the first sender that delivers a frame. Use **Choose sender…** to switch streams. The preview shows the source resolution and measured input FPS.
+## First minute
 
-Under **Video Output**, enable **OMT** or **Syphon** (macOS) to publish **MpOsc Landmarks**. Choose **Image + landmarks** for annotated video or **Landmarks only** for a transparent overlay.
+1. Install. On an **Apple Silicon Mac**, unzip and move MpOsc to Applications (not notarized by Apple: you may have to allow it in *System Settings → Privacy & Security*). On **Windows x64**, run the installer.
+2. Choose a video source. With OMT, Syphon or Spout, MpOsc connects to the first sender that delivers a frame; **Choose sender…** switches.
+3. Enter your OSC destinations, click the signals you want, turn on **Send OSC**.
 
-Save your setup as a `.mposc` file to recall your settings later.
+Hover anything to read what it does, at the bottom right.
 
 ## Filter any signal
 
@@ -42,8 +53,11 @@ MpOsc is an OSCQuery device like every other Pixel Stereo application: it announ
 
 Writing an address does exactly what a click does.
 
-<sub>Built by Pixel Stereo. Building from source? Initialize SDKs with <code>git submodule update --init --recursive</code>, then run <code>./build.sh</code>. Requires Qt 6, CMake, a C++17 compiler, and Python. The script prepares MediaPipe and OMT, checks inference, and opens MpOsc. Use <code>--no-run</code> to prepare the build without opening it.</sub>
+## Build from source
+
+Initialize the SDKs with `git submodule update --init --recursive`, then run `./build.sh`. Requires Qt 6, CMake, a C++17 compiler and Python. The script prepares MediaPipe and OMT, checks inference and opens MpOsc; use `--no-run` to build without opening it.
 
 ## License
 
-AGPL-3.0, see [LICENSE](LICENSE).
+AGPL-3.0, see [LICENSE](LICENSE). A [Pixel Stereo](https://github.com/PixelStereo) project.
+
