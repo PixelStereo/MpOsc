@@ -4,12 +4,14 @@
 #include "OscCodec.h"
 #include "SignalMeter.h"
 #include <pxs/DeviceTargetMenu.h>
-#include <pxs/DevicesPanel.h>
-#include <pxs/OutputsPanel.h>
-#include <QDialog>
+#include <pxs/DeviceManagerWindow.h>
+#include <pxs/devicemanager/Context.h>
+#include <pxs/devicemanager/DmxPage.h>
+#include <pxs/devicemanager/Manager.h>
+#include <pxs/devicemanager/Pages.h>
+#include <pxs/devicemanager/RailIcons.h>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QTabWidget>
 #include "HoverHints.h"
 #include "SignalWidgets.h"
 #include "Signals.h"
@@ -52,8 +54,13 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     : QWidget(parent), devices(deviceName)
 {
     restoreDevices(QSettings());
-    connect(&devices, &pxs::devices::Devices::changed, this, [this] {
-        QSettings().setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
+    // The panel sends the DMX itself: the devices show the state of their outputs and know its frames when they come back
+    devices.setDmxSender(&dmx);
+    devices.setDmxStateSource([this](quint64 id) { return dmx.state(id); });
+    connect(&devices, &pxs::devices::Devices::changed, this, &SignalPanel::saveDevices);
+    connect(&devices, &pxs::devices::Devices::outputsChanged, this, [this] {
+        saveDevices();
+        submitDmx();
     });
     connect(&devices, &pxs::devices::Devices::dmxChanged, this, &SignalPanel::submitDmx);
     devices.startDiscovery();
@@ -441,15 +448,18 @@ void SignalPanel::familyMenu(const QString &family, const QPoint &globalPosition
     menu.exec(globalPosition);
 }
 
+// The window goes before the members its pages work with
+SignalPanel::~SignalPanel() { closeDeviceManager(); }
+
+void SignalPanel::saveDevices()
+{
+    QSettings().setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
+}
+
 void SignalPanel::restoreDevices(const QSettings &settings)
 {
+    closeDeviceManager(); // its undo history is that of the devices as they were
     devices.fromJson(QJsonDocument::fromJson(settings.value("devices/registry").toByteArray()).object());
-    if (devices.dmxOutputs().empty()) { // outputs saved before they were kept with the devices
-        std::vector<pxs::dmx::Output> legacy;
-        const auto outputs = QJsonDocument::fromJson(settings.value("devices/dmx").toByteArray()).array();
-        for (const auto &entry : outputs) legacy.push_back(pxs::dmx::Output::fromJson(entry.toObject()));
-        if (!legacy.empty()) devices.setDmxOutputs(legacy);
-    }
     updateDeviceReferences();
     submitDmx();
 }
@@ -463,24 +473,79 @@ void SignalPanel::submitDmx()
 
 void SignalPanel::showDevices()
 {
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Devices"));
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *tabs = new QTabWidget;
-    tabs->addTab(new pxs::devices::DevicesPanel(&devices), QStringLiteral("Devices"));
-    auto *outputs = new pxs::dmx::OutputsPanel;
-    outputs->setDefaultSourceName(QStringLiteral("MpOsc"));
-    outputs->setStateSource([this](quint64 id) { return dmx.state(id); });
-    outputs->setOutputs({devices.dmxOutputs().begin(), devices.dmxOutputs().end()});
-    connect(outputs, &pxs::dmx::OutputsPanel::outputsChanged, &dialog, [this](const auto &updated) {
-        devices.setDmxOutputs({updated.begin(), updated.end()});
-        QSettings().setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
-        submitDmx();
+    if (!deviceWindow) buildDeviceManager();
+    deviceWindow->openWindow();
+}
+
+void SignalPanel::closeDeviceManager()
+{
+    delete deviceWindow;
+    deviceWindow = nullptr;
+    deviceContext.reset();
+}
+
+// The Device Manager of every PixelStereo application: the addresses (OSC, OSCQuery, MIDI) and the DMX outputs the devices keep.
+// The panel sends its own DMX, so the DMX page has no sender: its grid only shows the network.
+void SignalPanel::buildDeviceManager()
+{
+    namespace dm = pxs::devicemanager;
+    namespace icons = pxs::devicemanager::railicons;
+    using dm::Kind;
+    // The application's name without its version: it names the DMX source of a new output
+    deviceContext = std::make_unique<dm::Context>(devices, QStringLiteral("MpOsc"));
+    auto *manager = new dm::Manager(*deviceContext);
+    const auto count = [this](Kind kind) {
+        return [this, kind] {
+            int n = 0;
+            for (const auto *device : devices.all()) n += device->kind == kind;
+            return n;
+        };
+    };
+    const auto online = [this](Kind kind) {
+        return [this, kind] {
+            for (const auto *device : devices.all()) {
+                if (device->kind != kind) continue;
+                if (devices.online(device->id)) return true;
+                for (const auto &patch : device->patches)
+                    if (devices.patchOnline(patch)) return true;
+            }
+            return false;
+        };
+    };
+    manager->addPage({QStringLiteral("OSC"), QStringLiteral("Receivers to send messages to"), icons::osc,
+                      new dm::OscPage(*deviceContext), Kind::Osc, QStringLiteral("Nothing is sent to an OSC device."),
+                      count(Kind::Osc), online(Kind::Osc)});
+    manager->addPage({QStringLiteral("OSCQuery"), QStringLiteral("Servers found on the network, their values and controls"),
+                      icons::oscquery, new dm::OscQueryPage(*deviceContext), Kind::OscQuery,
+                      QStringLiteral("The trees of the servers are not shown, and nothing is written to them."),
+                      count(Kind::OscQuery), online(Kind::OscQuery)});
+    manager->addPage({QStringLiteral("MIDI"), QStringLiteral("Devices, the ports they are on, and what comes in"), icons::midi,
+                      new dm::MidiPage(*deviceContext), Kind::Midi,
+                      QStringLiteral("Nothing is sent to MIDI and no input is heard. The ports stay declared."),
+                      count(Kind::Midi), online(Kind::Midi)});
+    // The two inputs (Art-Net, sACN) are the machine's, not the configuration's, and off until they are switched on
+    auto *dmxPage = new dm::DmxPage(*deviceContext);
+    QList<dm::DmxInput> inputs{dm::DmxInput::fromJson({}, false), dm::DmxInput::fromJson({}, true)};
+    for (auto &input : inputs) input.enabled = false;
+    const auto saved = QJsonDocument::fromJson(QSettings().value("deviceManager/dmxInputs").toByteArray()).array();
+    if (saved.size() == 2)
+        inputs = {dm::DmxInput::fromJson(saved.at(0).toObject(), false), dm::DmxInput::fromJson(saved.at(1).toObject(), true)};
+    dmxPage->setInputs(inputs);
+    connect(dmxPage, &dm::DmxPage::inputsEdited, this, [dmxPage] {
+        QJsonArray list;
+        for (const auto &input : dmxPage->inputs()) list.append(input.toJson());
+        QSettings().setValue("deviceManager/dmxInputs", QJsonDocument(list).toJson(QJsonDocument::Compact));
     });
-    tabs->addTab(outputs, QStringLiteral("DMX Outputs"));
-    layout->addWidget(tabs);
-    dialog.resize(820, 540);
-    dialog.exec();
+    manager->addPage({QStringLiteral("DMX"), QStringLiteral("Art-Net and sACN outputs and inputs, and the network monitor"),
+                      icons::dmx, dmxPage, std::nullopt, QString(), // the panel sends its own DMX: the rail cannot mute it
+                      [this] { return int(devices.dmxOutputs().size()); },
+                      [this] {
+                          for (const auto &output : devices.dmxOutputs())
+                              if (output.enabled) return true;
+                          return false;
+                      }});
+    manager->showPage(0);
+    deviceWindow = new pxs::devices::DeviceManagerWindow(this, manager);
 }
 
 void SignalPanel::updateDeviceReferences()
