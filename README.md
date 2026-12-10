@@ -9,9 +9,9 @@ No suit, no sensors, no cloud: tracking runs on your machine.</p>
 ## Download
 
 <!-- release-downloads:start -->
-**LATEST VERSION · [v0.4.4](https://github.com/PixelStereo/MpOsc/releases/tag/v0.4.4)**
+**LATEST VERSION · [v0.4.5](https://github.com/PixelStereo/MpOsc/releases/tag/v0.4.5)**
 
-[![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple_Silicon-6b7787?style=for-the-badge&logo=apple&logoColor=white&labelColor=1a1c20)](https://github.com/PixelStereo/MpOsc/releases/download/v0.4.4/MpOsc-macos-arm64-v0.4.4.zip)&nbsp;&nbsp;[![Windows Installer](https://img.shields.io/badge/Windows-Installer-2b6fb6?style=for-the-badge&logo=windows&logoColor=white&labelColor=1a1c20)](https://github.com/PixelStereo/MpOsc/releases/download/v0.4.4/MpOsc-windows-x64-v0.4.4-Setup.exe)
+[![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple_Silicon-6b7787?style=for-the-badge&logo=apple&logoColor=white&labelColor=1a1c20)](https://github.com/PixelStereo/MpOsc/releases/download/v0.4.5/MpOsc-macos-arm64-v0.4.5.zip)&nbsp;&nbsp;[![Windows Installer](https://img.shields.io/badge/Windows-Installer-2b6fb6?style=for-the-badge&logo=windows&logoColor=white&labelColor=1a1c20)](https://github.com/PixelStereo/MpOsc/releases/download/v0.4.5/MpOsc-windows-x64-v0.4.5-Setup.exe)
 <!-- release-downloads:end -->
 
 ## Move. It sends.
