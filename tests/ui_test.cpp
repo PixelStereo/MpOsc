@@ -402,7 +402,9 @@ private slots:
     {
         const QJsonArray facePoints{QJsonArray(), QJsonArray{0.50, 0.25, 0}};
         const auto hand = [](double x, bool right) {
-            QJsonArray points{QJsonArray{x, 0.50, 0}};
+            QJsonArray points;
+            // Not braces around the one point: MSVC copies it instead of nesting it
+            points.append(QJsonArray{x, 0.50, 0});
             for (int i = 1; i < 9; ++i) points.append(QJsonArray{-1, -1, 0});
             return QJsonObject{{"right", right}, {"score", 1.0}, {"points", points}};
         };
