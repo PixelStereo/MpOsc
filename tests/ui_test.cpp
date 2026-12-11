@@ -1,6 +1,5 @@
 #include <pxs/ChainCards.h>
 #include <pxs/FilterEditor.h>
-#include "DetectionOptions.h"
 #include "HoverHints.h"
 #include "OscCodec.h"
 #include "SignalFilters.h"
@@ -59,68 +58,6 @@ private slots:
     }
 
     void init() { QSettings().clear(); } // each test starts without the filters the last one saved
-
-    void detectionSettingsAndOscShareTheWorkerValues()
-    {
-        using pxs::core::Value;
-
-        QTemporaryDir directory;
-        QVERIFY(directory.isValid());
-        QSettings settings(directory.filePath("detection.ini"), QSettings::IniFormat);
-        settings.setValue("video/minDetection", 42);
-        DetectionOptions options;
-        pxs::core::tree::Tree tree;
-        options.load(settings, tree);
-        for (const auto &field : DetectionOptions::fields)
-            options.bind(tree, field);
-
-        const char *path = "/detection/confidence";
-        const auto *node = tree.find(path);
-        QVERIFY(node);
-        QCOMPARE(node->type, std::string("f"));
-        QCOMPARE(node->defaultValue().front().number().value(), 0.42);
-        QCOMPARE(options.packet(), QByteArray("42 50 2"));
-        QVERIFY(tree.check().empty());
-
-        int notifications = 0;
-        int feedback = 0;
-        tree.setOutput([&](const auto &message) {
-            if (message.address == path) ++feedback;
-        });
-        tree.addObserver([&](const auto &changed, const auto &) {
-            if (&changed == node) ++notifications;
-        });
-        QCOMPARE(tree.apply(path, {Value(0.734)}), 1);
-        QCOMPARE(options.packet(), QByteArray("73 50 2"));
-        QCOMPARE(node->get().front().number().value(), 0.73);
-        QCOMPARE(notifications, 1);
-        QCOMPARE(feedback, 1);
-        options.store(settings);
-        QCOMPARE(settings.value("video/minDetection").toInt(), 73);
-
-        QVERIFY(tree.reset(path));
-        QCOMPARE(options.packet(), QByteArray("42 50 2"));
-        QCOMPARE(notifications, 2);
-        options.load(settings, tree);
-        QCOMPARE(options.packet(), QByteArray("73 50 2"));
-        QCOMPARE(notifications, 3);
-        options.load(settings, tree);
-        QCOMPARE(notifications, 3);
-        QCOMPARE(feedback, 2);
-
-        // A slider edit calls the same node setter and publishes the committed value.
-        QVERIFY(node->set({Value(0.61)}));
-        QCOMPARE(options.packet(), QByteArray("61 50 2"));
-        QCOMPARE(notifications, 4);
-        QCOMPARE(feedback, 3);
-
-        const char *hands = "/detection/hands";
-        const auto *handsNode = tree.find(hands);
-        QVERIFY(handsNode);
-        QCOMPARE(handsNode->type, std::string("i"));
-        QCOMPARE(tree.apply(hands, {Value(0)}), 1);
-        QCOMPARE(options.packet(), QByteArray("61 50 1"));
-    }
 
     void aNamedLandmarkHighlightsTheSamePointInTheMirroredPreview()
     {

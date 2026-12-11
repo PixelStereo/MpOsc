@@ -1,7 +1,6 @@
 #include "OscCodec.h"
 #include "SliderField.h"
 #include "Destinations.h"
-#include "DetectionOptions.h"
 #include "MediaPipeClient.h"
 #include "MediaPipeRuntime.h"
 #include "SelfTest.h"
@@ -51,6 +50,15 @@
 #include <cmath>
 
 namespace {
+
+struct DetectionOptions {
+    int confidence = 50, tracking = 50, hands = 2;
+
+    QByteArray packet() const
+    {
+        return QByteArray::number(confidence) + ' ' + QByteArray::number(tracking) + ' ' + QByteArray::number(hands);
+    }
+};
 
 class Window : public QWidget {
 public:
@@ -231,10 +239,32 @@ public:
         buttonColumn->addLayout(trackingButtons);
         detection->addLayout(buttonColumn);
         detection->addSpacing(16);
-        loadDetectionOptions(settings);
-        for (const auto &field : DetectionOptions::fields)
-            detection->addWidget(captioned(field.label, makeDetectionField(field)), 0, Qt::AlignTop);
+        const auto field = [&](const QString &label, const QString &tip, int max, int min,
+                               int DetectionOptions::*member, int scale) {
+            auto *slider = new SliderField;
+            slider->setRange(double(min) / scale, double(max) / scale);
+            slider->setDecimals(scale == 1 ? 0 : 2);
+            slider->setSingleStep(scale == 1 ? 1 : .01);
+            slider->setMinimumWidth(170);
+            slider->setMaximumWidth(220);
+            slider->setAccessibleName(label);
+            slider->setToolTip(tip);
+            detection->addWidget(captioned(label, slider), 0, Qt::AlignTop);
+            connect(slider, &SliderField::editingFinished, this, [this, member, scale](double value) {
+                detectionOptions.*member = qRound(value * scale);
+            });
+            return slider;
+        };
+        minDetection = field("Min detection", "Confidence needed to acquire a new subject.", 100, 0,
+                             &DetectionOptions::confidence, 100);
+        minTracking = field("Min tracking", "Confidence needed to keep tracking between frames.", 100, 0,
+                            &DetectionOptions::tracking, 100);
+        maxHands = field("Max hands", "Maximum simultaneous hand detections.", 2, 1,
+                         &DetectionOptions::hands, 1);
         detection->addStretch(1);
+        maxHands->setEnabled(handTracking->isChecked());
+        connect(handTracking, &QPushButton::toggled, maxHands, &QWidget::setEnabled);
+        loadDetectionOptions(settings);
         connect(analysisSize, &QComboBox::currentIndexChanged, this, [this] {
             analysisEdge = analysisSize->currentData().toInt();
             ++sourceGeneration;
@@ -503,7 +533,9 @@ public:
         settings.setValue("video/trackingMask", trackingMask());
         settings.setValue("video/sharedFlip", video.sharedFlip());
         if (const auto *mode = inputModes->checkedButton()) settings.setValue("video/inputMode", mode->property("sourceKey"));
-        detectionOptions.store(settings);
+        settings.setValue("video/minDetection", detectionOptions.confidence);
+        settings.setValue("video/minTracking", detectionOptions.tracking);
+        settings.setValue("video/maxHands", detectionOptions.hands);
         settings.setValue("video/analysisEdge", analysisEdge);
         settings.setValue("video/cameraQuality", cameraQuality->currentData());
         settings.setValue("window/mirror", previewMirror->isChecked());
@@ -636,6 +668,9 @@ private:
     {
         pxs::bindToggle(tree, "/osc/send", send, "Send the enabled signals to their selected outputs");
         pxs::bindText(tree, "/osc/destinations", destinations, "host:port entries separated by spaces");
+        pxs::bindNumber(tree, "/detection/confidence", minDetection, "Confidence needed to acquire a new subject");
+        pxs::bindNumber(tree, "/detection/tracking", minTracking, "Confidence needed to keep tracking between frames");
+        pxs::bindNumber(tree, "/detection/hands", maxHands, "Maximum simultaneous hand detections");
         pxs::bindChoice(tree, "/analysis/size", analysisSize, "The size of the copy the detection runs on");
         pxs::bindToggle(tree, "/tracking/face", faceTracking, "Track faces");
         pxs::bindToggle(tree, "/tracking/hands", handTracking, "Track hands");
@@ -734,51 +769,14 @@ private:
         settings.setValue("recentConfigurations", recent);
     }
 
-    SliderField *makeDetectionField(const DetectionOptions::Field &field)
-    {
-        using pxs::core::Value;
-        using pxs::core::ValueList;
-
-        auto &node = detectionOptions.bind(tree, field);
-        auto *slider = new SliderField;
-        slider->setRange(field.publicValue(field.minimum), field.publicValue(field.maximum));
-        slider->setDecimals(field.decimals);
-        slider->setSingleStep(field.publicValue(1));
-        slider->setMinimumWidth(170);
-        slider->setMaximumWidth(220);
-        slider->setAccessibleName(field.label);
-        slider->setToolTip(QString::fromUtf8(field.description) + '.');
-
-        const bool hands = field.member == &DetectionOptions::hands;
-        const auto canEdit = [this, hands] { return !hands || handTracking->isChecked(); };
-        if (hands) {
-            node.set = [set = std::move(node.set), canEdit](const ValueList &values) {
-                return canEdit() && set(values);
-            };
-            node.reset = [reset = std::move(node.reset), canEdit] { return canEdit() && reset(); };
-        }
-
-        const auto refresh = [&node, slider, canEdit] {
-            slider->setEnabled(!node.locked && canEdit());
-            slider->setValue(node.get().front().number().value());
-        };
-        refresh();
-        if (hands) connect(handTracking, &QPushButton::toggled, slider, refresh);
-
-        const int observer = tree.addObserver([&node, refresh](const auto &changed, const ValueList &) {
-            if (&node == &changed) refresh();
-        });
-        connect(slider, &QObject::destroyed, this, [this, observer] { tree.removeObserver(observer); });
-        connect(slider, &SliderField::editingFinished, this, [&node, refresh](double value) {
-            if (!node.locked) node.set({Value(value)});
-            refresh();
-        });
-        return slider;
-    }
-
     void loadDetectionOptions(const QSettings &settings)
     {
-        detectionOptions.load(settings, tree);
+        detectionOptions.confidence = std::clamp(settings.value("video/minDetection", 50).toInt(), 0, 100);
+        detectionOptions.tracking = std::clamp(settings.value("video/minTracking", 50).toInt(), 0, 100);
+        detectionOptions.hands = std::clamp(settings.value("video/maxHands", 2).toInt(), 1, 2);
+        minDetection->setValue(detectionOptions.confidence / 100.0);
+        minTracking->setValue(detectionOptions.tracking / 100.0);
+        maxHands->setValue(detectionOptions.hands);
         const QSignalBlocker blockAnalysis(analysisSize), blockCamera(cameraQuality);
         const int edge = analysisSize->findData(settings.value("video/analysisEdge", 640).toInt());
         analysisSize->setCurrentIndex(edge >= 0 ? edge : analysisSize->findData(640));
@@ -1118,12 +1116,13 @@ private:
     QLineEdit *destinations;
     SignalPanel *signalPanel;
     QPushButton *send, *previewMirror, *previewLandmarks, *stopButton, *startCameraButton;
-    DetectionOptions detectionOptions;
     QMap<QString, bool> trackingSwitches;
     pxs::core::tree::Tree tree;
     std::unique_ptr<pxs::OscService> service;
     QButtonGroup *inputModes;
     QStackedWidget *inputPages;
+    SliderField *minDetection, *minTracking, *maxHands;
+    DetectionOptions detectionOptions;
     QString configurationPath;
     QSplitter *split;
     VideoPreview *picture;
