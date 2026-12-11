@@ -4,6 +4,9 @@
 #include <QMap>
 #include <QString>
 
+int bodyLandmarkIndex(const QString &address); // -1 for other signals
+QString bodyLandmarkLabel(const QString &address);
+
 // OSC signals (address -> value) derived from one MediaPipe result.
 QMap<QString, double> signalsFor(const QJsonObject &frame);
 

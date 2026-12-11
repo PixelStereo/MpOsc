@@ -21,6 +21,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollBar>
@@ -90,6 +91,7 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     });
     const auto makeTable = [this](bool pinned) {
         auto *view = new QTreeWidget;
+        watchHover(view->viewport());
         view->setRootIsDecorated(!pinned);
         view->setSelectionMode(QAbstractItemView::SingleSelection);
         view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
@@ -184,16 +186,44 @@ void SignalPanel::resetSent()
     for (auto &row : rows) row.sent = row.deviceSent = false;
 }
 
-void SignalPanel::resetValues()
+void SignalPanel::clearTracking(const QString &destinations, bool sendEnabled)
 {
-    for (auto &row : rows) {
-        row.initialized = row.sent = row.deviceSent = false;
-        row.filter.reset();
+    update({}, destinations, sendEnabled);
+    clock.restart();
+}
+
+void SignalPanel::watchHover(QWidget *widget)
+{
+    widget->setMouseTracking(true);
+    widget->installEventFilter(this);
+}
+
+bool SignalPanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (landmarkHovered && (event->type() == QEvent::MouseMove || event->type() == QEvent::Enter ||
+                           event->type() == QEvent::Leave)) {
+        auto *widget = static_cast<QWidget *>(watched);
+        for (auto *view : {table, pinnedTable}) {
+            auto *viewport = view->viewport();
+            if (widget != viewport && !viewport->isAncestorOf(widget)) continue;
+            if (event->type() == QEvent::Leave) {
+                if (widget == viewport) landmarkHovered(-1);
+                break;
+            }
+            const auto position = event->type() == QEvent::Enter
+                ? static_cast<QEnterEvent *>(event)->position()
+                : static_cast<QMouseEvent *>(event)->position();
+            const auto *item = view->itemAt(widget->mapTo(viewport, position.toPoint()));
+            landmarkHovered(item ? bodyLandmarkIndex(item->data(0, Qt::UserRole).toString()) : -1);
+            break;
+        }
     }
+    return QWidget::eventFilter(watched, event);
 }
 
 void SignalPanel::clear()
 {
+    if (landmarkHovered) landmarkHovered(-1);
     rows.clear();
     families.clear();
     selected.clear();
@@ -210,7 +240,8 @@ void SignalPanel::restoreRows(const QSettings &settings)
         const auto end = key.lastIndexOf('/');
         if (end <= 7) continue;
         const auto address = key.mid(7, end - 7);
-        if (!rows.contains(address)) rows.insert(address, makeRow(address));
+        if (address.startsWith("/body/landmark/")) continue;
+        if (!rows.contains(address)) rows.insert(address, makeRow(address, settings));
     }
     applyQuery();
 }
@@ -230,7 +261,8 @@ void SignalPanel::resizePinnedTable()
 void SignalPanel::applyQuery()
 {
     for (auto i = rows.begin(); i != rows.end(); ++i)
-        if (i->item) i->item->setHidden(!i.key().contains(query, Qt::CaseInsensitive));
+        if (i->item) i->item->setHidden(!i.key().contains(query, Qt::CaseInsensitive) &&
+                                             !bodyLandmarkLabel(i.key()).contains(query, Qt::CaseInsensitive));
     for (auto *family : families) {
         bool any = false;
         for (int c = 0; c < family->childCount(); ++c) any = any || !family->child(c)->isHidden();
@@ -308,7 +340,10 @@ void SignalPanel::buildItem(const QString &address, Row &row)
         QSettings().setValue(key + "/pinned", enabled);
         moveSignal(address, enabled);
     }, Qt::QueuedConnection);
-    auto *name = new QLabel(row.pinned ? address : address.mid(signalFamily(address).size() + 1));
+    const auto landmarkLabel = bodyLandmarkLabel(address);
+    auto *name = new QLabel(landmarkLabel.isEmpty()
+        ? (row.pinned ? address : address.mid(signalFamily(address).size() + 1)) : landmarkLabel);
+    if (!landmarkLabel.isEmpty()) item->setData(0, Qt::AccessibleTextRole, landmarkLabel);
     name->setToolTip(address);
     name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     name->setAttribute(Qt::WA_TransparentForMouseEvents); // a click on the name selects the row
@@ -341,6 +376,8 @@ void SignalPanel::buildItem(const QString &address, Row &row)
     sendLayout->addWidget(send, 0, Qt::AlignCenter);
     view->setItemWidget(item, 2, sendCell);
     row.send = send;
+    QWidget *hoverWidgets[] = {nameCell, pin, meter, sendCell, send};
+    for (auto *widget : hoverWidgets) watchHover(widget);
     meter->setEnabled(sending && send->isChecked());
     connect(send, &QCheckBox::toggled, this, [this, address, key](bool enabled) {
         auto &r = rows[address];
@@ -352,11 +389,10 @@ void SignalPanel::buildItem(const QString &address, Row &row)
     resizePinnedTable();
 }
 
-SignalPanel::Row SignalPanel::makeRow(const QString &address)
+SignalPanel::Row SignalPanel::makeRow(const QString &address, const QSettings &settings)
 {
     if (signalKnown) signalKnown(address);
     const auto key = settingsKey(address);
-    QSettings settings;
     Row row;
     row.device = settings.value(key + "/targetDevice").toULongLong();
     row.target = settings.value(key + "/targetPath").toString();
@@ -619,6 +655,7 @@ QString SignalPanel::update(const QJsonObject &frame, const QString &destination
             i->raw = i->shown = QStringLiteral("—");
             i->level = i->meter->minimum();
         }
+        const bool lost = !available && i->initialized;
         i->initialized = available;
         const bool filtered = !i->filter.chain().empty();
         i->meter->setFormat(filtered ? i->shown : i->raw); // the text is what is sent
@@ -626,7 +663,8 @@ QString SignalPanel::update(const QJsonObject &frame, const QString &destination
         i->meter->setFiltered(filtered && available, available ? signalLevel(type, angle, i->meter->minimum(), i->meter->maximum(), output) : 0);
         if (address == selected && editor->isVisible())
             editor->setTrace(available, available ? values.value(address) : 0.0, i->filter.afterEach());
-        if (available && signalFired) signalFired(address, signalValue(type, output));
+        if (signalFired && (available || (lost && type == SignalType::Bool)))
+            signalFired(address, signalValue(type, output));
         if (i->device) {
             if (!sendEnabled || !i->send->isChecked()) {
                 i->deviceSent = false;

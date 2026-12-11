@@ -87,10 +87,10 @@ if(MPOSC_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_executable(mposc_ui_test tests/ui_test.cpp
         src/engine/Destinations.cpp src/engine/SignalFilters.cpp src/engine/Signals.cpp
-        src/ui/HoverHints.cpp src/ui/SignalPanel.cpp src/ui/Theme.cpp)
+        src/ui/HoverHints.cpp src/ui/SignalPanel.cpp src/ui/Theme.cpp src/ui/TrackingOverlay.cpp)
     set_target_properties(mposc_ui_test PROPERTIES AUTOMOC ON)
-    target_include_directories(mposc_ui_test PRIVATE src/engine src/ui)
-    target_link_libraries(mposc_ui_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Test pxs::osc pxs::theme pxs::widgets pxs::interaction pxs::filterview pxs::devicesview pxs::devicemanager)
+    target_include_directories(mposc_ui_test PRIVATE src/app src/engine src/ui)
+    target_link_libraries(mposc_ui_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Test pxs::osc pxs::tree pxs::theme pxs::widgets pxs::interaction pxs::filterview pxs::devicesview pxs::devicemanager)
     add_test(NAME ui COMMAND mposc_ui_test)
     set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

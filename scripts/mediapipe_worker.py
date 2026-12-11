@@ -146,17 +146,15 @@ def run(folder):
 
     reply({"ready": True})
     for line in sys.stdin.buffer:
+        width, height, mask, detection, tracking, max_hands, generation, frame_id = map(int, line.split())
+        if width <= 0 or height <= 0:
+            raise ValueError("Invalid frame size")
+        data = sys.stdin.buffer.read(width * height * 4)
+        if len(data) != width * height * 4:
+            break
         try:
-            header = list(map(int, line.split()))
-            width, height, mask = header[:3]
-            detection, tracking, max_hands, generation = header[3:] or (50, 50, 2, 0)
             requested = (max(0, min(100, detection)) / 100, max(0, min(100, tracking)) / 100,
                          max(1, min(2, max_hands)), generation)
-            if width <= 0 or height <= 0:
-                raise ValueError("Invalid frame size")
-            data = sys.stdin.buffer.read(width * height * 4)
-            if len(data) != width * height * 4:
-                break
             rgba = np.frombuffer(data, dtype=np.uint8).reshape(height, width, 4)
             if configuration != requested:
                 for task in tracking_tasks & tasks.keys():
@@ -166,7 +164,7 @@ def run(folder):
                 configuration = requested
             timestamp = max(timestamp + 1, time.monotonic_ns() // 1_000_000)
             started = time.perf_counter()
-            result = {}
+            result = {"frame_id": frame_id}
             frame = {}
             for bit, task in enumerate(MODELS):
                 if mask & (1 << bit):
@@ -189,7 +187,7 @@ def run(folder):
             result["inference_ms"] = (time.perf_counter() - started) * 1000
             reply(result)
         except Exception as error:
-            reply({"error": str(error)})
+            reply({"frame_id": frame_id, "error": str(error)})
 
 
 if __name__ == "__main__":

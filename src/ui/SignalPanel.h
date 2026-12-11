@@ -48,7 +48,7 @@ public:
     // Opens the Device Manager, or raises it
     void showDevices();
     void resetSent();
-    void resetValues();
+    void clearTracking(const QString &destinations, bool sendEnabled);
     // Filters and sends the signals of one MediaPipe result; returns the status line to show.
     QString update(const QJsonObject &frame, const QString &destinations, bool sendEnabled);
     // Told of every signal the panel knows, once its row exists (what the OSCQuery namespace lists)
@@ -56,6 +56,7 @@ public:
     // Told each value a live signal takes (after its filters, a bool, an int or a double as the signal is), whether or not it is sent:
     // what listens to the namespace follows it
     void setSignalFired(std::function<void(const QString &address, const QVariant &value)> callback) { signalFired = std::move(callback); }
+    void setLandmarkHovered(std::function<void(int)> callback) { landmarkHovered = std::move(callback); }
     // The chain of a signal, as it is now
     FilterChain chainOf(const QString &address) const;
     // The detail of a signal: its chain of filters, with the signal before and after each filter. Hidden until asked (Ctrl+M)
@@ -65,7 +66,11 @@ public:
     // Gives a signal a chain of filters (saved), whoever makes it
     void setChainOf(const QString &address, FilterChain chain);
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
+    void watchHover(QWidget *widget);
     struct Row {
         QTreeWidgetItem *item = nullptr;
         pxs::filterview::SignalMeter *meter = nullptr;
@@ -81,7 +86,7 @@ private:
 
     void resizePinnedTable();
     void moveSignal(const QString &address, bool pinned);
-    Row makeRow(const QString &address);
+    Row makeRow(const QString &address, const QSettings &settings = QSettings());
     void buildItem(const QString &address, Row &row);
     void removeItem(Row &row);
     FamilyItem *familyItem(const QString &family);
@@ -113,5 +118,6 @@ private:
     QElapsedTimer clock;
     std::function<void(const QString &)> signalKnown;
     std::function<void(const QString &, const QVariant &)> signalFired;
+    std::function<void(int)> landmarkHovered;
     bool sending = false;
 };
