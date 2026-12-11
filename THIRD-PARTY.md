@@ -17,3 +17,7 @@ Both SDKs are built from the pinned Git submodules and ship with their licenses.
 The macOS and Windows packages include libomt and libvmx from the
 [Open Media Transport SDK release](https://github.com/openmediatransport/libomtnet/releases/tag/v1.0.0.19)
 under the MIT license. The SDK license accompanies the binaries.
+
+NDI input and output load an installed NDI runtime through
+[pxs-av](https://github.com/PixelStereo/pxs-av). NDI is a registered trademark
+of Vizrt NDI AB.

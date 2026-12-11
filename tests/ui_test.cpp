@@ -1,16 +1,20 @@
 #include <pxs/ChainCards.h>
 #include <pxs/FilterEditor.h>
+#include "Configuration.h"
 #include "HoverHints.h"
 #include "OscCodec.h"
 #include "SignalFilters.h"
 #include "SignalPanel.h"
-#include <pxs/devicemanager/DmxPage.h>
+#include <pxs/devicemanager/Manager.h>
+#include <pxs/core/tree/oscquery_server.h>
+#include <pxs/devicemanager/Pages.h>
 #include "Theme.h"
 #include "VideoPreview.h"
 #include "Signals.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QFile>
 #include <QNetworkDatagram>
 #include <QJsonObject>
 #include <QCheckBox>
@@ -62,7 +66,7 @@ private slots:
     void aSignalShowsItsPinBeforeItHasBeenPinned()
     {
         SignalPanel panel;
-        panel.update(frame(0.5), {}, false);
+        panel.update(frame(0.5));
 
         auto *pin = panel.findChild<QToolButton *>("signalPin");
         QVERIFY(pin);
@@ -76,7 +80,7 @@ private slots:
         for (int y = 0; y < rendered.height(); ++y)
             for (int x = 0; x < rendered.width(); ++x)
                 if (qGray(rendered.pixel(x, y)) >= minInk) ++inkPixels;
-        QVERIFY(inkPixels >= 20);
+        QVERIFY(inkPixels >= 4);
 
         const auto unpinned = pin->icon().cacheKey();
         pin->click();
@@ -85,7 +89,64 @@ private slots:
         QVERIFY(pin->icon().cacheKey() != unpinned);
     }
 
-    void aNamedLandmarkHighlightsTheSamePointInTheMirroredPreview()
+    void signalBranchesFoldIndependently()
+    {
+        SignalPanel panel;
+        const QJsonObject hand{{"right", false}, {"gesture", "Victory"}};
+        panel.update(QJsonObject{{"hands", QJsonArray{hand}}});
+        QTreeWidgetItem *left = nullptr;
+        QTreeWidgetItem *gestures = nullptr;
+        for (auto *tree : panel.findChildren<QTreeWidget *>()) {
+            for (QTreeWidgetItemIterator it(tree); *it; ++it) {
+                const auto path = (*it)->data(0, Qt::UserRole).toString();
+                if (path == "/hands/left") left = *it;
+                if (path == "/hands/left/gesture") gestures = *it;
+            }
+        }
+        QVERIFY(left && gestures);
+        QCOMPARE(gestures->parent(), left);
+        QCOMPARE(left->text(0), QStringLiteral("/left"));
+        QVERIFY(left->isExpanded());
+        QVERIFY(!gestures->isExpanded());
+        panel.setFilter("victory");
+        QVERIFY(gestures->isExpanded());
+        panel.setFilter({});
+        QVERIFY(left->isExpanded());
+        QVERIFY(!gestures->isExpanded());
+    }
+
+    void filtersShowAnEmptyStateUntilASignalIsSelected()
+    {
+        SignalPanel panel;
+        panel.show();
+        const auto *empty = panel.findChild<QLabel *>("emptySignalFilters");
+        const auto *editor = panel.findChild<pxs::filterview::FilterEditor *>();
+        QVERIFY(empty && editor);
+        QVERIFY(empty->isVisible());
+        QVERIFY(!editor->isVisible());
+
+        panel.update(frame(0.5));
+        panel.selectSignal("/face/jawOpen");
+        QVERIFY(!empty->isVisible());
+        QVERIFY(editor->isVisible());
+
+        panel.selectSignal({});
+        QVERIFY(empty->isVisible());
+        QVERIFY(!editor->isVisible());
+    }
+
+    void theDeviceManagerShowsOnlyOsc()
+    {
+        SignalPanel panel;
+        panel.showDevices();
+        auto *manager = panel.findChild<pxs::devicemanager::Manager *>();
+        QVERIFY(manager);
+        QCOMPARE(manager->pageCount(), 1);
+        QVERIFY(qobject_cast<pxs::devicemanager::OscPage *>(manager->page(0)));
+        QVERIFY(!QSettings().contains("devices/registry"));
+    }
+
+    void selectingALandmarkHighlightsTheSamePointInTheMirroredPreview()
     {
         QJsonArray points;
         for (int i = 0; i < 15; ++i) points.append(QJsonArray());
@@ -106,10 +167,10 @@ private slots:
         preview.showFrame(source, pose, QRectF(0.1, 0.2, 0.4, 0.4));
 
         SignalPanel panel;
-        panel.setLandmarkHovered([&](int index) { preview.highlightLandmark(index); });
+        panel.setLandmarkSelected([&](std::optional<LandmarkRef> landmark) { preview.highlightLandmark(landmark); });
         panel.resize(700, 500);
         panel.show();
-        panel.update(pose, {}, false);
+        panel.update(pose);
         panel.setFilter("Left wrist");
         QTreeWidget *bodyTable = nullptr;
         QTreeWidgetItem *row = nullptr;
@@ -120,7 +181,7 @@ private slots:
                     row = *it;
                 }
         QVERIFY(row && !row->isHidden());
-        QCOMPARE(row->data(0, Qt::AccessibleTextRole).toString(), QStringLiteral("Left wrist · X"));
+        QCOMPARE(row->data(0, Qt::AccessibleTextRole).toString(), QStringLiteral("left wrist · x"));
         const auto position = bodyTable->visualItemRect(row).center();
         QMouseEvent move(QEvent::MouseMove, position, bodyTable->viewport()->mapToGlobal(position),
                          Qt::NoButton, Qt::NoButton, Qt::NoModifier);
@@ -128,11 +189,354 @@ private slots:
 
         QImage rendered(100, 100, QImage::Format_RGB32);
         preview.render(&rendered);
+        QCOMPARE(rendered.pixelColor(80, 40), QColor(Qt::black));
+        bodyTable->setCurrentItem(row);
+        preview.render(&rendered);
         QCOMPARE(rendered.pixelColor(80, 40), QColor("#ffe087"));
-        QEvent leave(QEvent::Leave);
-        QCoreApplication::sendEvent(bodyTable->viewport(), &leave);
+        bodyTable->clearSelection();
         preview.render(&rendered);
         QCOMPARE(rendered.pixelColor(80, 40), QColor(Qt::black));
+    }
+
+    void aJsonConfigurationRoundTripsSignalsDevicesAndVideo()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QSettings settings(directory.filePath("local.ini"), QSettings::IniFormat);
+        const QByteArray cameraId("camera\0id", 9);
+        const QRectF roi(0.125, 0.125, 0.5, 0.5);
+        const QString filtersKey = QStringLiteral("signals/body/left/wrist/x/filters");
+        const auto filters = chainToText(invertChain("/body/left/wrist/x"));
+        const auto clip = directory.filePath("loop.mov");
+        QFile movie(clip);
+        QVERIFY(movie.open(QIODevice::WriteOnly));
+        movie.close();
+        settings.setValue("source/file", clip);
+        settings.setValue("source/positionMs", 1250);
+        settings.setValue("source/active", true);
+        settings.setValue("overlay/poseVisibility", 65);
+        settings.setValue("output/omt/enabled", true);
+        settings.setValue("output/omt/videoOpacity", 35);
+        settings.setValue("output/ndi/enabled", true);
+        settings.setValue("output/ndi/videoOpacity", 20);
+        settings.setValue("output/ndi/landmarkOpacity", 75);
+        settings.setValue("osc/muted", true);
+        settings.setValue("video/cameraId", cameraId);
+        settings.setValue("video/roi", roi);
+        settings.setValue("window/geometry", QByteArray("local geometry"));
+        settings.setValue("window/collapsed/body/left", true);
+        settings.setValue("signals/body/left/wrist/x/send", true);
+        settings.setValue("draw/body/left/wrist", false);
+        settings.setValue(filtersKey, filters);
+        settings.setValue("devices/registry", QByteArrayLiteral(R"({"devices":[],"endpoints":[]})"));
+
+        const auto path = directory.filePath("test.mposc");
+        QString error;
+        QVERIFY2(mposc::saveConfigurationFile(path, settings, error), qPrintable(error));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto json = QJsonDocument::fromJson(file.readAll()).object();
+        QCOMPARE(json.value("version").toInt(), 2);
+        QVERIFY(json.value("devices").toObject().value("endpoints").isArray());
+        const auto signal = json.value("signals").toObject().value("/body/left/wrist/x").toObject();
+        QVERIFY(signal.value("send").toBool());
+        QVERIFY(signal.value("filters").isArray());
+        const auto draw = json.value("draw").toObject();
+        QVERIFY(draw.contains("/body/left/wrist"));
+        QVERIFY(!draw.value("/body/left/wrist").toBool());
+        QVERIFY(json.value("window").toObject().contains("geometry"));
+        const auto source = json.value("source").toObject();
+        QCOMPARE(source.value("file").toString(), QStringLiteral("loop.mov"));
+        QCOMPARE(source.value("positionMs").toInt(), 1250);
+        QVERIFY(source.value("active").toBool());
+
+        const auto restored = mposc::readConfigurationFile(path, error);
+        QVERIFY2(restored.has_value(), qPrintable(error));
+        QCOMPARE(restored->value("video/cameraId").toByteArray(), cameraId);
+        QCOMPARE(restored->value("video/roi").toRectF(), roi);
+        QCOMPARE(mposc::resolveVideoPath(path, restored->value("source/file").toString()), clip);
+        QCOMPARE(restored->value("source/positionMs").toLongLong(), qint64(1250));
+        QCOMPARE(restored->value("overlay/poseVisibility").toInt(), 65);
+        QCOMPARE(restored->value("output/omt/videoOpacity").toInt(), 35);
+        QVERIFY(restored->value("output/omt/enabled").toBool());
+        QVERIFY(restored->value("output/ndi/enabled").toBool());
+        QCOMPARE(restored->value("output/ndi/videoOpacity").toInt(), 20);
+        QCOMPARE(restored->value("output/ndi/landmarkOpacity").toInt(), 75);
+        QVERIFY(restored->value("osc/muted").toBool());
+        QCOMPARE(restored->value(filtersKey).toString(), filters);
+        QVERIFY(restored->contains("draw/body/left/wrist"));
+        QVERIFY(!restored->value("draw/body/left/wrist").toBool());
+        mposc::applyConfigurationSettings(settings, *restored);
+        QVERIFY(settings.value("window/collapsed/body/left").toBool());
+        QCOMPARE(settings.value("window/geometry").toByteArray(), QByteArray("local geometry"));
+    }
+
+    void configurationSavesOnlyNonDefaultSignalSettings()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QSettings settings(directory.filePath("local.ini"), QSettings::IniFormat);
+        settings.setValue("signals/body/nose/x/send", false);
+        settings.setValue("signals/body/nose/x/pinned", false);
+        settings.setValue("signals/body/nose/x/filters", QStringLiteral(R"({"filters":[]})"));
+        settings.setValue("signals/body/nose/y/send", true);
+        settings.setValue("signals/body/nose/y/pinned", false);
+        settings.setValue("signals/body/nose/z/pinned", true);
+        settings.setValue("signals/face/position/x/filters", chainToText(invertChain("/face/position/x")));
+        settings.setValue("draw/body/nose", true);
+        settings.setValue("draw/face/position", false);
+
+        const auto path = directory.filePath("sparse.mposc");
+        QString error;
+        QVERIFY2(mposc::saveConfigurationFile(path, settings, error), qPrintable(error));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto json = QJsonDocument::fromJson(file.readAll()).object();
+        const auto savedSignals = json.value("signals").toObject();
+        QCOMPARE(savedSignals.size(), 3);
+        QVERIFY(!savedSignals.contains("/body/nose/x"));
+        QCOMPARE(savedSignals.value("/body/nose/y").toObject(), (QJsonObject{{"send", true}}));
+        QCOMPARE(savedSignals.value("/body/nose/z").toObject(), (QJsonObject{{"pinned", true}}));
+        QVERIFY(!savedSignals.value("/face/position/x").toObject().value("filters").toArray().isEmpty());
+        QCOMPARE(json.value("draw").toObject(), (QJsonObject{{"/face/position", false}}));
+
+        const auto restored = mposc::readConfigurationFile(path, error);
+        QVERIFY2(restored.has_value(), qPrintable(error));
+        QVERIFY(restored->value("signals/body/nose/y/send").toBool());
+        QVERIFY(restored->value("signals/body/nose/z/pinned").toBool());
+        QVERIFY(!restored->contains("signals/body/nose/x/send"));
+        QVERIFY(!restored->contains("draw/body/nose"));
+        QVERIFY(restored->contains("draw/face/position"));
+        QVERIFY(!restored->value("draw/face/position").toBool());
+    }
+
+    void legacyConfigurationsStillOpenAndInvalidJsonIsRejected()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto legacyPath = directory.filePath("legacy.mposc");
+        {
+            QSettings legacy(legacyPath, QSettings::IniFormat);
+            legacy.setValue("formatVersion", 1);
+            legacy.setValue("video/trackingMask", 8);
+            legacy.setValue("signals/body/left/wrist/x/send", true);
+            legacy.setValue("signals/body/landmark/15/x/send", true);
+        }
+        QString error;
+        const auto legacy = mposc::readConfigurationFile(legacyPath, error);
+        QVERIFY2(legacy.has_value(), qPrintable(error));
+        QCOMPARE(legacy->value("video/trackingMask").toInt(), 8);
+        QVERIFY(legacy->value("signals/body/left/wrist/x/send").toBool());
+        QVERIFY(!legacy->contains("signals/body/landmark/15/x/send"));
+
+        const auto invalidPath = directory.filePath("invalid.mposc");
+        QFile invalid(invalidPath);
+        QVERIFY(invalid.open(QIODevice::WriteOnly));
+        QVERIFY(invalid.write(R"({"format":"mposc","version":2,"video":{"roi":"invalid"}})") > 0);
+        invalid.close();
+        QVERIFY(!mposc::readConfigurationFile(invalidPath, error));
+        QVERIFY(error.contains("video/roi"));
+    }
+
+    void drawIsSharedByTheAxesOfOneBodyLandmark()
+    {
+        SignalPanel panel;
+        QSet<QString> hidden;
+        panel.setLandmarkDrawingChanged([&](const QSet<QString> &points) { hidden = points; });
+        QJsonArray points;
+        for (int i = 0; i < 15; ++i) points.append(QJsonArray());
+        points.append(QJsonArray{0.25, 0.50, -0.25});
+        const QJsonObject pose{{"pose", QJsonArray{QJsonObject{{"points", points}}}}};
+        panel.update(pose);
+
+        QCheckBox *x = nullptr, *y = nullptr;
+        for (auto *check : panel.findChildren<QCheckBox *>()) {
+            if (check->accessibleName() == "Draw /body/left/wrist/x") x = check;
+            if (check->accessibleName() == "Draw /body/left/wrist/y") y = check;
+        }
+        QVERIFY(x && y);
+        QVERIFY(x->isChecked() && y->isChecked());
+        x->setChecked(false);
+        QVERIFY(!y->isChecked());
+        QVERIFY(hidden.contains("/body/left/wrist"));
+
+        SignalPanel restored;
+        restored.setLandmarkDrawingChanged([&](const QSet<QString> &points) { hidden = points; });
+        QVERIFY(hidden.contains("/body/left/wrist"));
+
+        y->setChecked(true);
+        QVERIFY(x->isChecked());
+        QVERIFY(hidden.isEmpty());
+        QVERIFY(!QSettings().contains("draw/body/left/wrist"));
+    }
+
+    void bulkDrawAppliesBeforeLandmarksAreDetected()
+    {
+        SignalPanel panel;
+        auto *hide = panel.findChild<QPushButton *>("hideAllLandmarks");
+        auto *show = panel.findChild<QPushButton *>("showAllLandmarks");
+        QVERIFY(hide && show);
+
+        hide->click();
+        QVERIFY(QSettings().contains("draw/body/left/ankle"));
+        QVERIFY(QSettings().contains("draw/face/position"));
+        QVERIFY(QSettings().contains("draw/hands/right/wrist"));
+
+        const QJsonArray points{QJsonArray(), QJsonArray{0.5, 0.25, 0}};
+        panel.update(QJsonObject{{"face", QJsonArray{QJsonObject{{"points", points}}}}});
+        auto checks = panel.findChildren<QCheckBox *>();
+        const auto draw = std::find_if(checks.begin(), checks.end(), [](const QCheckBox *box) {
+            return box->accessibleName() == "Draw /face/position/x";
+        });
+        QVERIFY(draw != checks.end());
+        QVERIFY(!(*draw)->isChecked());
+
+        show->click();
+        QVERIFY((*draw)->isChecked());
+        QVERIFY(!QSettings().contains("draw/body/left/ankle"));
+        QVERIFY(!QSettings().contains("draw/face/position"));
+        QVERIFY(!QSettings().contains("draw/hands/right/wrist"));
+    }
+
+    void faceAndHandsExposeDrawOnlyForTheirCoordinateSignals()
+    {
+        const QJsonArray facePoints{QJsonArray(), QJsonArray{0.50, 0.25, 0}};
+        const auto hand = [](double x, bool right) {
+            QJsonArray points{QJsonArray{x, 0.50, 0}};
+            for (int i = 1; i < 9; ++i) points.append(QJsonArray{-1, -1, 0});
+            return QJsonObject{{"right", right}, {"score", 1.0}, {"points", points}};
+        };
+        const QJsonObject tracked{{"face", QJsonArray{QJsonObject{{"points", facePoints}}}},
+                                  {"hands", QJsonArray{hand(0.25, false), hand(0.75, true)}}};
+        QSet<QString> hidden;
+        SignalPanel panel;
+        panel.setLandmarkDrawingChanged([&](const QSet<QString> &points) { hidden = points; });
+        panel.update(tracked);
+        QMap<QString, QCheckBox *> boxes;
+        for (auto *box : panel.findChildren<QCheckBox *>())
+            if (box->accessibleName().startsWith("Draw ")) boxes.insert(box->accessibleName().mid(5), box);
+        QCOMPARE(boxes.size(), 6);
+        for (const auto *path : {"/face/position/x", "/face/position/y", "/hands/left/wrist/x",
+                                 "/hands/left/wrist/y", "/hands/right/wrist/x", "/hands/right/wrist/y"})
+            QVERIFY(boxes.contains(path));
+        boxes.value("/face/position/y")->setChecked(false);
+        boxes.value("/hands/left/wrist/x")->setChecked(false);
+        QVERIFY(!boxes.value("/face/position/x")->isChecked());
+        QVERIFY(!boxes.value("/hands/left/wrist/y")->isChecked());
+        QVERIFY(boxes.value("/hands/right/wrist/y")->isChecked());
+
+        QImage image(100, 100, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        TrackingOverlayOptions options;
+        options.handLabels = options.handConfidence = false;
+        options.hiddenLandmarks = hidden;
+        QPainter painter(&image);
+        drawTrackingOverlay(painter, image.rect(), tracked, false, options);
+        highlightTrackedLandmark(painter, image.rect(), tracked, false, options,
+                                 *landmarkForSignal("/face/position/x"));
+        painter.end();
+        QCOMPARE(image.pixelColor(50, 25), QColor("#ffe087"));
+        QCOMPARE(image.pixelColor(25, 50), QColor(Qt::black));
+        QCOMPARE(image.pixelColor(75, 50), QColor("#e4edf6"));
+    }
+
+    void oscQueryControlsShareTheSignalPanelState()
+    {
+        using pxs::core::Value;
+        using namespace pxs::core::tree;
+        Tree tree;
+        SignalPanel panel;
+        panel.setSignalControlChanged([&](const QString &address) { tree.changed(address.toStdString()); });
+        panel.setSignalKnown([&](const QString &address) {
+            tree.addSignal(address.toStdString(), "f");
+            panel.addOscSignalControls(tree, address);
+        });
+        const QJsonArray points{QJsonArray(), QJsonArray{0.25, 0.50, 0}};
+        panel.update(QJsonObject{{"face", QJsonArray{QJsonObject{{"points", points}}}}});
+
+        const auto describe = [&](const char *path) {
+            return QJsonDocument::fromJson(QByteArray::fromStdString(answerRequest(tree, {}, "GET", path).body)).object();
+        };
+        constexpr auto send = "/face/position/x/send";
+        constexpr auto pin = "/face/position/x/pin";
+        constexpr auto draw = "/face/position/draw";
+        for (const auto *path : {send, pin, draw}) {
+            const auto info = describe(path);
+            QCOMPARE(info.value("TYPE").toString(), QStringLiteral("T"));
+            QCOMPARE(info.value("ACCESS").toInt(), 3);
+            QVERIFY(info.value("VALUE").toArray().at(0).isBool());
+        }
+        QCOMPARE(tree.find("/face/position/x")->kind(), Kind::Signal);
+        QVERIFY(!tree.find("/face/position/x/draw"));
+
+        QCOMPARE(tree.apply(pin, {Value(true)}), 1);
+        QCOMPARE(tree.apply(draw, {Value(false)}), 1);
+        QCOMPARE(tree.apply(send, {Value(true)}), 1);
+        QVERIFY(describe(pin).value("VALUE").toArray().at(0).toBool());
+        QVERIFY(!describe(draw).value("VALUE").toArray().at(0).toBool());
+        QVERIFY(describe(send).value("VALUE").toArray().at(0).toBool());
+
+        QCheckBox *drawY = nullptr, *sendX = nullptr;
+        for (auto *table : panel.findChildren<QTreeWidget *>()) {
+            for (QTreeWidgetItemIterator it(table); *it; ++it) {
+                const auto address = (*it)->data(0, Qt::UserRole).toString();
+                if (address == "/face/position/x") {
+                    QVERIFY(!(*it)->parent()); // pinned table
+                    sendX = table->itemWidget(*it, 2)->findChild<QCheckBox *>();
+                }
+                if (address == "/face/position/y") drawY = table->itemWidget(*it, 3)->findChild<QCheckBox *>();
+            }
+        }
+        QVERIFY(drawY && sendX);
+        QVERIFY(!drawY->isChecked());
+        QVERIFY(sendX->isChecked());
+        drawY->setChecked(true);
+        sendX->setChecked(false);
+        QVERIFY(describe(draw).value("VALUE").toArray().at(0).toBool());
+        QVERIFY(!describe(send).value("VALUE").toArray().at(0).toBool());
+        QVERIFY(QSettings().value("signals/face/position/x/pinned").toBool());
+    }
+
+    void bodyTrackingRendersHeadPointsWithoutFaceTracking()
+    {
+        QImage image(100, 100, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        const QJsonArray points{QJsonArray{0.5, 0.2, 0}, QJsonArray{0.55, 0.15, 0}};
+        const QJsonObject pose{{"pose", QJsonArray{QJsonObject{{"points", points}}}}};
+        QPainter painter(&image);
+        drawTrackingOverlay(painter, image.rect(), pose, false, {});
+        painter.end();
+        QCOMPARE(image.pixelColor(50, 20), QColor("#e4edf6"));
+        QCOMPARE(image.pixelColor(55, 15), QColor("#5dd9ff"));
+
+        image.fill(Qt::black);
+        TrackingOverlayOptions options;
+        options.hiddenLandmarks.insert("/body/nose");
+        QVERIFY(painter.begin(&image));
+        drawTrackingOverlay(painter, image.rect(), pose, false, options);
+        painter.end();
+        QCOMPARE(image.pixelColor(50, 20), QColor(Qt::black));
+        QCOMPARE(image.pixelColor(55, 15), QColor("#5dd9ff"));
+    }
+
+    void zeroLineThicknessHidesConnectionsButKeepsPoints()
+    {
+        QImage image(100, 100, QImage::Format_RGB32);
+        const QJsonArray points{QJsonArray{0.25, 0.5}, QJsonArray{0.75, 0.5}};
+        const QJsonObject pose{{"pose", QJsonArray{QJsonObject{{"points", points}}}}};
+        const auto render = [&](const TrackingOverlayOptions &options) {
+            image.fill(Qt::black);
+            QPainter painter(&image);
+            drawTrackingOverlay(painter, image.rect(), pose, false, options);
+        };
+
+        TrackingOverlayOptions options;
+        render(options);
+        QVERIFY(image.pixelColor(50, 50) != QColor(Qt::black));
+        options.strokeScale = 0;
+        render(options);
+        QCOMPARE(image.pixelColor(50, 50), QColor(Qt::black));
+        QCOMPARE(image.pixelColor(25, 50), QColor("#e4edf6"));
     }
 
     void aPresetRestoresFiltersByAnatomicalOscAddress()
@@ -145,7 +549,7 @@ private slots:
         const QJsonObject pose{{"pose", QJsonArray{QJsonObject{{"points", points}}}}};
         {
             SignalPanel panel;
-            panel.update(pose, {}, false);
+            panel.update(pose);
             panel.setChainOf(address, invertChain(address));
         }
         const auto filters = QSettings().value(key);
@@ -167,7 +571,7 @@ private slots:
         restored.setSignalFired([&](const QString &path, const QVariant &sample) {
             if (path == address) value = sample.toDouble();
         });
-        restored.update(pose, {}, false);
+        restored.update(pose);
         QCOMPARE(value, 0.75);
     }
 
@@ -175,16 +579,26 @@ private slots:
     {
         QUdpSocket receiver;
         QVERIFY(receiver.bind(QHostAddress::LocalHost, 0));
-        const auto target = QString("127.0.0.1:%1").arg(receiver.localPort());
-        QSettings().setValue("signals/face/present/send", true);
+        QSettings settings;
+        pxs::devices::Devices devices;
+        pxs::devices::Endpoint endpoint;
+        endpoint.host = "127.0.0.1";
+        endpoint.port = receiver.localPort();
+        pxs::devices::Device output;
+        output.name = "OSC output";
+        output.patches = {{devices.addEndpoint(endpoint)}};
+        const auto id = devices.add(output);
+        QVERIFY(id);
+        settings.setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
+        settings.setValue("signals/face/present/send", true);
         SignalPanel panel;
         QList<bool> state;
         panel.setSignalFired([&](const QString &address, const QVariant &value) {
             if (address == "/face/present") state.append(value.toBool());
         });
-        panel.update(frame(0.5), target, true);
-        panel.clearTracking(target, true);
-        panel.clearTracking(target, true);
+        panel.update(frame(0.5));
+        panel.clearTracking();
+        panel.clearTracking();
         QCOMPARE(state, (QList<bool>{true, false}));
         QTRY_VERIFY(receiver.hasPendingDatagrams());
         QCOMPARE(receiver.receiveDatagram().data(), osc::encode({"/face/present", "T", {}}));
@@ -214,8 +628,7 @@ private slots:
         SignalPanel panel;
         panel.resize(900, 700);
         panel.show();
-        panel.update(frame(0.0), "127.0.0.1:9", false); // the signal is there
-        panel.setFiltersShown(true);
+        panel.update(frame(0.0)); // the signal is there
         panel.selectSignal("/face/jawOpen");
         panel.setChainOf("/face/jawOpen", {InteractionStage::made(InteractionFilter::Curve), InteractionStage::made(InteractionFilter::Envelope)});
         auto *editor = panel.findChild<pxs::filterview::FilterEditor *>();
@@ -233,8 +646,7 @@ private slots:
         SignalPanel panel;
         panel.resize(900, 700);
         panel.show();
-        panel.update(frame(0.0), "127.0.0.1:9", false);
-        panel.setFiltersShown(true);
+        panel.update(frame(0.0));
         panel.selectSignal("/face/jawOpen");
         FilterChain three = slowChain();
         three.push_back(InteractionStage::made(InteractionFilter::Threshold));
@@ -272,24 +684,12 @@ private slots:
         QCOMPARE(editor->findChildren<QProgressBar *>("filterLevel").size(), 3); // one under each filter
     }
 
-    void filtersAreHiddenUntilAsked()
-    {
-        SignalPanel panel;
-        panel.show();
-        QVERIFY(!panel.filtersShown());
-        panel.setFiltersShown(true);
-        QVERIFY(panel.filtersShown());
-        panel.setFiltersShown(false);
-        QVERIFY(!panel.filtersShown());
-    }
-
     void aBarOverTheFirstFilterAndOneUnderEach()
     {
         SignalPanel panel;
         panel.resize(900, 600);
         panel.show();
-        panel.update(frame(0.0), "127.0.0.1:9", false);
-        panel.setFiltersShown(true);
+        panel.update(frame(0.0));
         panel.selectSignal("/face/jawOpen");
         auto *editor = panel.findChild<pxs::filterview::FilterEditor *>();
         QVERIFY(editor);
@@ -306,7 +706,7 @@ private slots:
         gain.op = MathOp::Multiply;
         gain.a = 0.5;
         panel.setChainOf("/face/jawOpen", {gain});
-        panel.update(frame(1.0), "127.0.0.1:9", false);
+        panel.update(frame(1.0));
         const auto all = bars();
         QCOMPARE(all.size(), 2);
         QCOMPARE(all[0]->format(), QString("1.000"));
@@ -320,10 +720,10 @@ private slots:
         SignalPanel panel;
         panel.resize(900, 600);
         panel.show();
-        panel.update(frame(0.0), "127.0.0.1:9", false);
+        panel.update(frame(0.0));
         panel.setChainOf("/face/jawOpen", slowChain());
         for (int i = 0; i < 12; ++i) {
-            panel.update(frame(1.0), "127.0.0.1:9", false);
+            panel.update(frame(1.0));
             QTest::qWait(8);
         }
         // The fill of the bar is the signal as it comes in (1.000); the text is what is sent, and it has not got there
@@ -335,87 +735,60 @@ private slots:
         QVERIFY(meter);
         QVERIFY(meter->format() != QString("1.000") && meter->format() != QString("—"));
         if (!qEnvironmentVariable("MPOSC_SHOT").isEmpty()) {
-            panel.setFiltersShown(true);
-            panel.setSending(true);
-            for (auto *box : panel.findChildren<QCheckBox *>()) box->setChecked(true);
+                for (auto *box : panel.findChildren<QCheckBox *>()) box->setChecked(true);
             panel.selectSignal("/face/jawOpen");
             for (int i = 0; i < 30; ++i) {
-                panel.update(frame(0.5 + 0.5 * std::sin(i / 3.0)), "127.0.0.1:9", false);
+                panel.update(frame(0.5 + 0.5 * std::sin(i / 3.0)));
                 QTest::qWait(10);
             }
             panel.grab().save(qEnvironmentVariable("MPOSC_SHOT"));
         }
     }
 
-    void aSignalCanDriveTheSelectedDeviceAddress()
+    void anEnabledSignalGoesToEveryOscOutputAtItsOwnAddress()
     {
-        QUdpSocket receiver;
-        QVERIFY(receiver.bind(QHostAddress::LocalHost, 0));
+        QUdpSocket first, second, inputOnly;
+        QVERIFY(first.bind(QHostAddress::LocalHost, 0));
+        QVERIFY(second.bind(QHostAddress::LocalHost, 0));
+        QVERIFY(inputOnly.bind(QHostAddress::LocalHost, 0));
+
         pxs::devices::Devices devices;
-        auto out = *pxs::core::device::defaultEndpoint(pxs::devices::Kind::Osc);
-        out.host = "127.0.0.1";
-        out.port = receiver.localPort();
-        const quint64 endpoint = devices.addEndpoint(out);
-        QVERIFY(endpoint);
-        pxs::devices::Device mixer;
-        mixer.kind = pxs::devices::Kind::Osc;
-        mixer.name = "Mixer";
-        pxs::devices::Address fader;
-        fader.path = "/strip/1/fader";
-        mixer.addresses = {fader};
-        mixer.patches = {pxs::core::device::Patch{endpoint, pxs::devices::Direction::Out, 1, 1, 1}};
-        const auto id = devices.add(mixer);
-        QVERIFY(id);
+        const auto addDevice = [&devices](const QUdpSocket &socket, pxs::devices::Direction direction) {
+            pxs::devices::Endpoint endpoint;
+            endpoint.host = "127.0.0.1";
+            endpoint.port = socket.localPort();
+            pxs::devices::Device device;
+            device.name = "OSC device";
+            device.patches = {{devices.addEndpoint(endpoint), direction}};
+            return devices.add(device);
+        };
+        QVERIFY(addDevice(first, pxs::devices::Direction::Out));
+        QVERIFY(addDevice(second, pxs::devices::Direction::Out));
+        QVERIFY(addDevice(inputOnly, pxs::devices::Direction::In));
         QSettings settings;
         settings.setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
         settings.setValue("signals/face/jawOpen/send", true);
-        settings.setValue("signals/face/jawOpen/targetDevice", id);
-        settings.setValue("signals/face/jawOpen/targetPath", QStringLiteral("/strip/1/fader"));
+        settings.setValue("osc/send", false); // a disabled master in an older setup does not block the signal
 
         SignalPanel panel;
-        panel.update(frame(0.75), QStringLiteral("invalid global OSC destination"), true);
-        QTRY_VERIFY_WITH_TIMEOUT(receiver.hasPendingDatagrams(), 1000);
-        std::vector<osc::Message> messages;
-        osc::decode(receiver.receiveDatagram().data(), messages);
-        QCOMPARE(messages.size(), size_t(1));
-        QCOMPARE(messages.front().address, QStringLiteral("/strip/1/fader"));
-        QCOMPARE(messages.front().args.front().toDouble(), 0.75);
-    }
-
-    void theDeviceManagerShowsTheDmxOutputs()
-    {
-        pxs::dmx::Output output;
-        output.name = "Stage";
-        output.enabled = false;
-        {
-            pxs::devices::Devices devices;
-            devices.setDmxOutputs({output});
-            QSettings().setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
+        panel.update(frame(0.75));
+        for (auto *receiver : {&first, &second}) {
+            QTRY_VERIFY(receiver->hasPendingDatagrams());
+            QCOMPARE(receiver->receiveDatagram().data(), osc::encode({"/face/jawOpen", "f", {0.75}}));
+            QVERIFY(!receiver->hasPendingDatagrams());
         }
-        SignalPanel panel;
-        QPushButton *open = nullptr;
-        for (auto *button : panel.findChildren<QPushButton *>())
-            if (button->text().startsWith("Devices")) open = button;
-        QVERIFY(open);
-        open->click();
-        auto *page = panel.findChild<pxs::devicemanager::DmxPage *>();
-        QVERIFY(page);
-        QCOMPARE(page->outputs().size(), 1);
-        QCOMPARE(page->outputs().front().name, QStringLiteral("Stage"));
+        QVERIFY(!inputOnly.hasPendingDatagrams());
 
-        // Edited on the page: kept in the settings
-        auto edited = page->outputs();
-        edited.front().name = "Wings";
-        page->setOutputs(edited);
-        pxs::devices::Devices read;
-        QVERIFY(read.fromJson(QJsonDocument::fromJson(QSettings().value("devices/registry").toByteArray()).object()));
-        QCOMPARE(read.dmxOutputs().front().name, QStringLiteral("Wings"));
-
-        // A configuration read while the window is open closes it; the next one shows what was read
-        panel.restoreDevices(QSettings());
-        QVERIFY(!panel.findChild<pxs::devicemanager::DmxPage *>());
-        open->click();
-        QVERIFY(panel.findChild<pxs::devicemanager::DmxPage *>());
+        QCheckBox *send = nullptr;
+        for (auto *button : panel.findChildren<QCheckBox *>())
+            if (button->accessibleName() == "Send /face/jawOpen") send = button;
+        QVERIFY(send);
+        send->setChecked(false);
+        for (auto *receiver : {&first, &second}) {
+            QTRY_VERIFY(receiver->hasPendingDatagrams());
+            QCOMPARE(receiver->receiveDatagram().data(), osc::encode({"/face/jawOpen", "f", {0.0}}));
+            QVERIFY(!receiver->hasPendingDatagrams());
+        }
     }
 
     void whatAControlIsForIsSaidInTheStatusBar()

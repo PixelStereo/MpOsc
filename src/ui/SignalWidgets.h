@@ -12,11 +12,10 @@ public:
     PinButton()
     {
         setCheckable(true);
-        setFixedSize(26, 24);
-        setIconSize(QSize(20, 20));
+        setFixedSize(20, 22);
+        setIconSize(QSize(16, 16));
         setCursor(Qt::PointingHandCursor);
         setObjectName("signalPin");
-        refreshIcon();
         connect(this, &QToolButton::toggled, this, [this] { refreshIcon(); });
         refreshIcon();
     }
@@ -31,7 +30,7 @@ protected:
 private:
     void refreshIcon()
     {
-        const auto color = QApplication::palette().color(isChecked() ? QPalette::HighlightedText : QPalette::ButtonText);
+        const auto color = QApplication::palette().color(isChecked() ? QPalette::Link : QPalette::ButtonText);
         setIcon(signalPinIcon(isChecked(), color));
     }
 };
@@ -61,7 +60,16 @@ private:
 class FamilyItem final : public QTreeWidgetItem
 {
 public:
-    FamilyItem(QTreeWidget *tree, const QString &family) : QTreeWidgetItem(tree)
+    FamilyItem(QTreeWidget *tree, const QString &family) : QTreeWidgetItem(tree) { init(family); }
+    FamilyItem(QTreeWidgetItem *parent, const QString &family) : QTreeWidgetItem(parent) { init(family); }
+
+    bool operator<(const QTreeWidgetItem &other) const override
+    {
+        return data(0, Qt::UserRole).toString() < other.data(0, Qt::UserRole).toString();
+    }
+
+private:
+    void init(const QString &family)
     {
         setData(0, Qt::UserRole, family);
         setFlags(flags() & ~Qt::ItemIsSelectable);
@@ -69,10 +77,5 @@ public:
         QFont bold = font(0);
         bold.setBold(true);
         setFont(0, bold);
-    }
-
-    bool operator<(const QTreeWidgetItem &other) const override
-    {
-        return data(0, Qt::UserRole).toString() < other.data(0, Qt::UserRole).toString();
     }
 };

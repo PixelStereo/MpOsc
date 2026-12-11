@@ -1,24 +1,30 @@
 #pragma once
 
 #include "SignalFilters.h"
+#include "Signals.h"
 #include <pxs/Devices.h>
-#include <pxs/DmxOut.h>
 
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QMap>
 #include <QSettings>
+#include <QSet>
 #include <QString>
 #include <QTreeWidget>
-#include <QUdpSocket>
 #include <QVariant>
 #include <QWidget>
 #include <functional>
 #include <memory>
+#include <utility>
 
 class FamilyItem;
 class QCheckBox;
+class QToolButton;
+class QStackedWidget;
+namespace pxs::core::tree {
+class Tree;
+}
 namespace pxs::devices {
 class DeviceManagerWindow;
 }
@@ -43,43 +49,37 @@ public:
     void restoreRows(const QSettings &settings);
     void restoreDevices(const QSettings &settings);
     void clear();
-    // Whether OSC is armed: meters of enabled signals light up accordingly.
-    void setSending(bool enabled);
     // Opens the Device Manager, or raises it
     void showDevices();
-    void resetSent();
-    void clearTracking(const QString &destinations, bool sendEnabled);
+    void clearTracking();
     // Filters and sends the signals of one MediaPipe result; returns the status line to show.
-    QString update(const QJsonObject &frame, const QString &destinations, bool sendEnabled);
+    QString update(const QJsonObject &frame);
     // Told of every signal the panel knows, once its row exists (what the OSCQuery namespace lists)
     void setSignalKnown(std::function<void(const QString &address)> callback);
+    void addOscSignalControls(pxs::core::tree::Tree &tree, const QString &address);
+    void setSignalControlChanged(std::function<void(const QString &)> callback) { signalControlChanged = std::move(callback); }
     // Told each value a live signal takes (after its filters, a bool, an int or a double as the signal is), whether or not it is sent:
     // what listens to the namespace follows it
     void setSignalFired(std::function<void(const QString &address, const QVariant &value)> callback) { signalFired = std::move(callback); }
-    void setLandmarkHovered(std::function<void(int)> callback) { landmarkHovered = std::move(callback); }
+    void setLandmarkSelected(std::function<void(std::optional<LandmarkRef>)> callback) { landmarkSelected = std::move(callback); }
+    void setLandmarkDrawingChanged(std::function<void(const QSet<QString> &)> callback);
+    void restoreLandmarkDrawing(const QSettings &settings);
     // The chain of a signal, as it is now
     FilterChain chainOf(const QString &address) const;
-    // The detail of a signal: its chain of filters, with the signal before and after each filter. Hidden until asked (Ctrl+M)
-    void setFiltersShown(bool shown);
-    bool filtersShown() const;
     void selectSignal(const QString &address) { select(address); }
     // Gives a signal a chain of filters (saved), whoever makes it
     void setChainOf(const QString &address, FilterChain chain);
 
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
-
 private:
-    void watchHover(QWidget *widget);
     struct Row {
         QTreeWidgetItem *item = nullptr;
         pxs::filterview::SignalMeter *meter = nullptr;
         QCheckBox *send = nullptr;
+        QCheckBox *draw = nullptr;
+        QString landmark;
         SignalFilter filter;
-        bool pinned = false, initialized = false, sent = false;
-        bool deviceSent = false;
-        quint64 device = 0;
-        QString target;
+        bool pinned = false, sending = false, initialized = false;
+        QSet<quint64> sentTo;
         int level = 0;
         QString raw = QStringLiteral("—"), shown = QStringLiteral("—");
     };
@@ -94,30 +94,39 @@ private:
     void select(const QString &address);
     void setChain(const QString &address, FilterChain chain, bool save);
     void showBadge(Row &row);
+    void updateLandmarkDrawing();
+    bool signalSending(const QString &address) const;
+    bool signalPinned(const QString &address) const;
+    void setSignalSending(const QString &address, bool enabled);
+    void setSignalPinned(const QString &address, bool enabled);
+    void setLandmarkDrawn(const QString &point, bool enabled);
+    void setHiddenLandmarks(QSet<QString> hidden);
     void familyMenu(const QString &family, const QPoint &globalPosition);
 
     void buildDeviceManager();
     void closeDeviceManager();
     void saveDevices();
-    void signalTargetMenu(const QString &address, const QPoint &position);
-    void updateDeviceReferences();
-    void submitDmx();
+    void refreshOscOutputs();
+    std::pair<int, int> sendOsc(const QString &address, Row &row, double value, bool available);
 
-    pxs::dmx::Sender dmx; // before the devices, which hold a pointer to it
     pxs::devices::Devices devices;
     // The Device Manager, built when first asked for
     std::unique_ptr<pxs::devicemanager::Context> deviceContext;
     pxs::devices::DeviceManagerWindow *deviceWindow = nullptr;
     QLineEdit *search;
     QTreeWidget *table, *pinnedTable;
+    QStackedWidget *filterPane;
     pxs::filterview::FilterEditor *editor;
     QMap<QString, Row> rows;
     QMap<QString, FamilyItem *> families;
     QString query, selected;
-    QUdpSocket udp;
+    QSet<quint64> oscOutputs;
+    bool restoringDevices = false;
     QElapsedTimer clock;
     std::function<void(const QString &)> signalKnown;
+    std::function<void(const QString &)> signalControlChanged;
     std::function<void(const QString &, const QVariant &)> signalFired;
-    std::function<void(int)> landmarkHovered;
-    bool sending = false;
+    std::function<void(std::optional<LandmarkRef>)> landmarkSelected;
+    std::function<void(const QSet<QString> &)> landmarkDrawingChanged;
+    QSet<QString> hiddenLandmarks;
 };

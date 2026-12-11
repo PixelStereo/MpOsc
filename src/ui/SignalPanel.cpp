@@ -1,32 +1,31 @@
 #include "SignalPanel.h"
 
-#include "Destinations.h"
-#include "OscCodec.h"
+#include <pxs/Convert.h>
+#include <pxs/core/tree/parameter.h>
+#include <pxs/core/tree/tree.h>
 #include "SignalMeter.h"
-#include <pxs/DeviceTargetMenu.h>
 #include <pxs/DeviceManagerWindow.h>
 #include <pxs/devicemanager/Context.h>
-#include <pxs/devicemanager/DmxPage.h>
 #include <pxs/devicemanager/Manager.h>
 #include <pxs/devicemanager/Pages.h>
 #include <pxs/devicemanager/RailIcons.h>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include "HoverHints.h"
 #include "SignalWidgets.h"
 #include "Signals.h"
 
 #include <QCheckBox>
+#include <QSignalBlocker>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
-#include <QMouseEvent>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -55,35 +54,53 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     : QWidget(parent), devices(deviceName)
 {
     restoreDevices(QSettings());
-    // The panel sends the DMX itself: the devices show the state of their outputs and know its frames when they come back
-    devices.setDmxSender(&dmx);
-    devices.setDmxStateSource([this](quint64 id) { return dmx.state(id); });
-    connect(&devices, &pxs::devices::Devices::changed, this, &SignalPanel::saveDevices);
-    connect(&devices, &pxs::devices::Devices::outputsChanged, this, [this] {
+    restoreLandmarkDrawing(QSettings());
+    connect(&devices, &pxs::devices::Devices::changed, this, [this] {
+        if (restoringDevices) return;
+        refreshOscOutputs();
         saveDevices();
-        submitDmx();
     });
-    connect(&devices, &pxs::devices::Devices::dmxChanged, this, &SignalPanel::submitDmx);
-    devices.startDiscovery();
+
+    connect(&devices, &pxs::devices::Devices::muteChanged, this, [this] {
+        if (!restoringDevices) QSettings().setValue("osc/muted", devices.mute().muted(pxs::devices::Kind::Osc));
+    });
 
     auto *controls = new QVBoxLayout(this);
+    controls->setContentsMargins(0, 0, 0, 0);
     search = new QLineEdit;
     search->setPlaceholderText("Filter signals by name");
-    auto *signalActions = new QHBoxLayout;
-    auto *enableAll = new QPushButton("Enable all");
-    auto *disableAll = new QPushButton("Disable all");
-    signalActions->addWidget(search, 1);
-    signalActions->addWidget(enableAll);
-    signalActions->addWidget(disableAll);
+    auto *searchTools = new QHBoxLayout;
     auto *manageDevices = new QPushButton(QStringLiteral("Devices…"));
-    signalActions->addWidget(manageDevices);
+    searchTools->addWidget(search, 1);
+    searchTools->addWidget(manageDevices);
     connect(manageDevices, &QPushButton::clicked, this, &SignalPanel::showDevices);
-    controls->addLayout(signalActions);
+
+    auto *signalActions = new QHBoxLayout;
+    auto *enableAll = new QPushButton("Send all");
+    auto *disableAll = new QPushButton("Send none");
+    auto *showAll = new QPushButton("Show all");
+    auto *hideAll = new QPushButton("Hide all");
+    showAll->setObjectName("showAllLandmarks");
+    hideAll->setObjectName("hideAllLandmarks");
+    showAll->setToolTip("Check Draw for every landmark with a signal, including undetected landmarks.");
+    hideAll->setToolTip("Clear Draw for every landmark with a signal, including undetected landmarks.");
+    enableAll->setToolTip("Send all known signals to OSC devices.");
+    disableAll->setToolTip("Stop sending all known signals to OSC devices.");
+    signalActions->addWidget(enableAll, 1);
+    signalActions->addWidget(disableAll, 1);
+    signalActions->addSpacing(8);
+    signalActions->addWidget(showAll, 1);
+    signalActions->addWidget(hideAll, 1);
     connect(enableAll, &QPushButton::clicked, this, [this] {
         for (auto &row : rows) row.send->setChecked(true);
     });
     connect(disableAll, &QPushButton::clicked, this, [this] {
         for (auto &row : rows) row.send->setChecked(false);
+    });
+    connect(showAll, &QPushButton::clicked, this, [this] { setHiddenLandmarks({}); });
+    connect(hideAll, &QPushButton::clicked, this, [this] {
+        const auto paths = signalLandmarkPaths();
+        setHiddenLandmarks(QSet<QString>(paths.begin(), paths.end()));
     });
     connect(search, &QLineEdit::textChanged, this, [this](const QString &text) {
         query = text;
@@ -91,19 +108,19 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     });
     const auto makeTable = [this](bool pinned) {
         auto *view = new QTreeWidget;
-        watchHover(view->viewport());
         view->setRootIsDecorated(!pinned);
         view->setSelectionMode(QAbstractItemView::SingleSelection);
         view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
         view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        view->setHeaderLabels({"Signal", "Value", "Send", "Filters"});
+        view->setHeaderLabels({"Signal", "Value", "Send", "Draw", "Filters"});
         auto *header = view->header();
         header->setStretchLastSection(false);
         header->setSectionResizeMode(0, QHeaderView::Stretch);
-        for (int column : {1, 2, 3}) header->setSectionResizeMode(column, QHeaderView::Fixed);
+        for (int column : {1, 2, 3, 4}) header->setSectionResizeMode(column, QHeaderView::Fixed);
         header->resizeSection(1, 90);
         header->resizeSection(2, 46);
-        header->resizeSection(3, 52);
+        header->resizeSection(3, 46);
+        header->resizeSection(4, 52);
         header->setSortIndicatorShown(false);
         header->setSectionsClickable(false);
         view->setSortingEnabled(true);
@@ -111,8 +128,11 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
         view->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(view, &QTreeWidget::itemSelectionChanged, this, [this, view] {
             const auto items = view->selectedItems();
-            if (items.isEmpty()) return;
             auto *other = view == table ? pinnedTable : table;
+            if (items.isEmpty()) {
+                if (other->selectedItems().isEmpty()) select({});
+                return;
+            }
             other->clearSelection();
             select(items.first()->data(0, Qt::UserRole).toString());
         });
@@ -124,10 +144,8 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
             if (!item) return;
             const auto address = item->data(0, Qt::UserRole).toString();
             const auto position = view->viewport()->mapToGlobal(point);
-            if (!item->parent() && item->childCount() > 0 && view == table)
+            if (item->childCount() > 0 && view == table)
                 familyMenu(address, position);
-            else if (rows.contains(address))
-                signalTargetMenu(address, position);
         });
         return view;
     };
@@ -135,29 +153,42 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     table = makeTable(false);
     pinnedTable->hide();
     auto *left = new QWidget;
+    left->setMinimumWidth(390);
     auto *tables = new QVBoxLayout(left);
     tables->setContentsMargins(0, 0, 0, 0);
+    tables->addLayout(searchTools);
+    tables->addLayout(signalActions);
     tables->addWidget(pinnedTable);
     tables->addWidget(table, 1);
     using pxs::filterview::FilterEditor;
     pxs::filterview::setMenuWatcher([](QMenu *menu) { HoverHints::watch(menu); });
+    filterPane = new QStackedWidget;
+    filterPane->setMinimumWidth(250);
+    auto *emptyFilters = new QLabel(QStringLiteral("Select a signal to edit its filters"));
+    emptyFilters->setObjectName("emptySignalFilters");
+    emptyFilters->setAlignment(Qt::AlignCenter);
+    emptyFilters->setForegroundRole(QPalette::PlaceholderText);
+    emptyFilters->setWordWrap(true);
+    emptyFilters->setMargin(20);
+    filterPane->addWidget(emptyFilters);
     editor = new FilterEditor;
-    editor->setMinimumWidth(250);
-    editor->hide(); // opened with Ctrl+M
+    filterPane->addWidget(editor);
     auto *split = new QSplitter(Qt::Horizontal);
     split->setChildrenCollapsible(false);
     split->addWidget(left);
-    split->addWidget(editor);
+    split->addWidget(filterPane);
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 2);
     controls->addWidget(split, 1);
     connect(editor, &FilterEditor::chainChanged, this, [this](const FilterChain &chain, bool final) {
         if (!selected.isEmpty()) setChain(selected, chain, final);
     });
-    connect(table, &QTreeWidget::itemExpanded, this, [](QTreeWidgetItem *item) {
+    connect(table, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *item) {
+        if (!query.isEmpty()) return;
         QSettings().setValue("window/collapsed" + item->data(0, Qt::UserRole).toString(), false);
     });
-    connect(table, &QTreeWidget::itemCollapsed, this, [](QTreeWidgetItem *item) {
+    connect(table, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *item) {
+        if (!query.isEmpty()) return;
         QSettings().setValue("window/collapsed" + item->data(0, Qt::UserRole).toString(), true);
     });
     clock.start();
@@ -172,65 +203,31 @@ FilterChain SignalPanel::chainOf(const QString &address) const
     return row == rows.cend() ? FilterChain{} : row->filter.chain();
 }
 
-void SignalPanel::setSending(bool enabled)
+void SignalPanel::clearTracking()
 {
-    sending = enabled;
-    for (auto &row : rows) {
-        row.sent = row.deviceSent = false;
-        row.meter->setEnabled(sending && row.send->isChecked());
-    }
-}
-
-void SignalPanel::resetSent()
-{
-    for (auto &row : rows) row.sent = row.deviceSent = false;
-}
-
-void SignalPanel::clearTracking(const QString &destinations, bool sendEnabled)
-{
-    update({}, destinations, sendEnabled);
+    update({});
     clock.restart();
-}
-
-void SignalPanel::watchHover(QWidget *widget)
-{
-    widget->setMouseTracking(true);
-    widget->installEventFilter(this);
-}
-
-bool SignalPanel::eventFilter(QObject *watched, QEvent *event)
-{
-    if (landmarkHovered && (event->type() == QEvent::MouseMove || event->type() == QEvent::Enter ||
-                           event->type() == QEvent::Leave)) {
-        auto *widget = static_cast<QWidget *>(watched);
-        for (auto *view : {table, pinnedTable}) {
-            auto *viewport = view->viewport();
-            if (widget != viewport && !viewport->isAncestorOf(widget)) continue;
-            if (event->type() == QEvent::Leave) {
-                if (widget == viewport) landmarkHovered(-1);
-                break;
-            }
-            const auto position = event->type() == QEvent::Enter
-                ? static_cast<QEnterEvent *>(event)->position()
-                : static_cast<QMouseEvent *>(event)->position();
-            const auto *item = view->itemAt(widget->mapTo(viewport, position.toPoint()));
-            landmarkHovered(item ? bodyLandmarkIndex(item->data(0, Qt::UserRole).toString()) : -1);
-            break;
-        }
-    }
-    return QWidget::eventFilter(watched, event);
 }
 
 void SignalPanel::clear()
 {
-    if (landmarkHovered) landmarkHovered(-1);
+    QStringList changed;
+    if (signalControlChanged) {
+        const QSettings settings;
+        for (auto i = rows.cbegin(); i != rows.cend(); ++i) {
+            const auto key = settingsKey(i.key());
+            if (i->sending != settings.value(key + "/send").toBool()) changed << i.key() + "/send";
+            if (i->pinned != settings.value(key + "/pinned").toBool()) changed << i.key() + "/pin";
+        }
+    }
     rows.clear();
     families.clear();
     selected.clear();
     table->clear();
     pinnedTable->clear();
-    editor->clearSignal();
+    select({});
     resizePinnedTable();
+    for (const auto &path : changed) signalControlChanged(path);
 }
 
 void SignalPanel::restoreRows(const QSettings &settings)
@@ -260,24 +257,34 @@ void SignalPanel::resizePinnedTable()
 
 void SignalPanel::applyQuery()
 {
-    for (auto i = rows.begin(); i != rows.end(); ++i)
-        if (i->item) i->item->setHidden(!i.key().contains(query, Qt::CaseInsensitive) &&
-                                             !bodyLandmarkLabel(i.key()).contains(query, Qt::CaseInsensitive));
-    for (auto *family : families) {
-        bool any = false;
-        for (int c = 0; c < family->childCount(); ++c) any = any || !family->child(c)->isHidden();
-        family->setHidden(!any);
-        if (any && !query.isEmpty()) family->setExpanded(true);
+    const QSignalBlocker block(table);
+    const QSettings settings;
+    for (auto *family : families) family->setHidden(true);
+    for (auto i = rows.begin(); i != rows.end(); ++i) {
+        const auto address = i.key();
+        const bool matches = address.contains(query, Qt::CaseInsensitive) ||
+                             bodyLandmarkLabel(address).contains(query, Qt::CaseInsensitive);
+        i->item->setHidden(!matches);
+        if (!matches) continue;
+        for (auto *family = i->item->parent(); family && family->isHidden(); family = family->parent())
+            family->setHidden(false);
+    }
+    for (auto i = families.cbegin(); i != families.cend(); ++i) {
+        if (i.value()->isHidden()) continue;
+        const auto &path = i.key();
+        i.value()->setExpanded(!query.isEmpty() || !settings.value("window/collapsed" + path, path.count('/') > 2).toBool());
     }
 }
 
 FamilyItem *SignalPanel::familyItem(const QString &family)
 {
     if (auto *item = families.value(family)) return item;
-    auto *item = new FamilyItem(table, family);
+    const auto slash = family.lastIndexOf('/');
+    auto *item = slash == 0 ? new FamilyItem(table, family)
+                            : new FamilyItem(familyItem(family.left(slash)), family);
     families.insert(family, item);
-    item->setText(0, family + "/*");
-    item->setExpanded(!QSettings().value("window/collapsed" + family, false).toBool());
+    item->setText(0, family.mid(slash).toLower());
+    item->setToolTip(0, family);
     return item;
 }
 
@@ -287,9 +294,11 @@ void SignalPanel::removeItem(Row &row)
     auto *family = row.item->parent();
     delete row.item;
     row.item = nullptr;
-    if (family && family->childCount() == 0) {
+    while (family && family->childCount() == 0) {
+        auto *parent = family->parent();
         families.remove(family->data(0, Qt::UserRole).toString());
         delete family;
+        family = parent;
     }
 }
 
@@ -297,10 +306,11 @@ void SignalPanel::moveSignal(const QString &address, bool pinned)
 {
     auto row = rows.find(address);
     if (row == rows.end() || row->pinned == pinned) return;
+    const bool wasSelected = selected == address;
     removeItem(*row);
     row->pinned = pinned;
     buildItem(address, *row);
-    if (selected == address) (pinned ? pinnedTable : table)->setCurrentItem(row->item);
+    if (wasSelected) (pinned ? pinnedTable : table)->setCurrentItem(row->item);
     applyQuery();
     resizePinnedTable();
 }
@@ -312,20 +322,139 @@ void SignalPanel::setSignalKnown(std::function<void(const QString &)> callback)
         for (auto i = rows.cbegin(); i != rows.cend(); ++i) signalKnown(i.key());
 }
 
+void SignalPanel::addOscSignalControls(pxs::core::tree::Tree &tree, const QString &address)
+{
+    using pxs::core::Value;
+    using pxs::core::tree::Parameter;
+
+    const auto bind = [&tree](const QString &address, const char *label, bool initial,
+                              std::function<bool()> read, std::function<void(bool)> write) {
+        const auto path = pxs::convert::toUtf8(address);
+        const auto *existing = tree.find(path);
+        if (existing && existing->hasValue()) return;
+        auto parameter = std::make_unique<Parameter>(path, label, Parameter::Type::Bool);
+        parameter->byDefault(Value(initial)).bind([read = std::move(read)] { return Value(read()); },
+            [write = std::move(write)](const Value &value) { write(value.truthy()); });
+        tree.add(path, std::move(parameter));
+    };
+    bind(address + "/send", "Send signal", false, [this, address] { return signalSending(address); },
+         [this, address](bool enabled) { setSignalSending(address, enabled); });
+    bind(address + "/pin", "Pin signal", false, [this, address] { return signalPinned(address); },
+         [this, address](bool enabled) { setSignalPinned(address, enabled); });
+    if (const auto landmark = landmarkForSignal(address)) {
+        const auto point = landmarkPath(*landmark);
+        bind(point + "/draw", "Draw landmark", true, [this, point] { return !hiddenLandmarks.contains(point); },
+             [this, point](bool enabled) { setLandmarkDrawn(point, enabled); });
+    }
+}
+
+bool SignalPanel::signalSending(const QString &address) const
+{
+    const auto row = rows.constFind(address);
+    return row == rows.cend() ? QSettings().value(settingsKey(address) + "/send").toBool() : row->sending;
+}
+
+bool SignalPanel::signalPinned(const QString &address) const
+{
+    const auto row = rows.constFind(address);
+    return row == rows.cend() ? QSettings().value(settingsKey(address) + "/pinned").toBool() : row->pinned;
+}
+
+void SignalPanel::setSignalSending(const QString &address, bool enabled)
+{
+    if (signalSending(address) == enabled) return;
+    QSettings settings;
+    const auto key = settingsKey(address) + "/send";
+    if (enabled) settings.setValue(key, true);
+    else settings.remove(key);
+    auto row = rows.find(address);
+    if (row != rows.end()) {
+        row->sending = enabled;
+        const QSignalBlocker block(row->send);
+        row->send->setChecked(enabled);
+        row->meter->setEnabled(enabled);
+        if (!enabled && !row->sentTo.isEmpty()) sendOsc(address, row.value(), 0, false);
+    }
+    if (signalControlChanged) signalControlChanged(address + "/send");
+}
+
+void SignalPanel::setSignalPinned(const QString &address, bool enabled)
+{
+    if (signalPinned(address) == enabled) return;
+    QSettings settings;
+    const auto key = settingsKey(address) + "/pinned";
+    if (enabled) settings.setValue(key, true);
+    else settings.remove(key);
+    moveSignal(address, enabled);
+    if (signalControlChanged) signalControlChanged(address + "/pin");
+}
+
+void SignalPanel::setLandmarkDrawn(const QString &point, bool enabled)
+{
+    auto hidden = hiddenLandmarks;
+    if (enabled) hidden.remove(point);
+    else hidden.insert(point);
+    setHiddenLandmarks(std::move(hidden));
+}
+
+void SignalPanel::setHiddenLandmarks(QSet<QString> hidden)
+{
+    if (hidden == hiddenLandmarks) return;
+    const auto shown = hiddenLandmarks - hidden;
+    const auto concealed = hidden - hiddenLandmarks;
+    QSettings settings;
+    for (const auto &point : shown) settings.remove("draw" + point);
+    for (const auto &point : concealed) settings.setValue("draw" + point, false);
+    hiddenLandmarks = std::move(hidden);
+    updateLandmarkDrawing();
+    if (signalControlChanged)
+        for (const auto &point : shown | concealed) signalControlChanged(point + "/draw");
+}
+
+void SignalPanel::setLandmarkDrawingChanged(std::function<void(const QSet<QString> &)> callback)
+{
+    landmarkDrawingChanged = std::move(callback);
+    if (landmarkDrawingChanged) landmarkDrawingChanged(hiddenLandmarks);
+}
+
+void SignalPanel::restoreLandmarkDrawing(const QSettings &settings)
+{
+    const auto previous = hiddenLandmarks;
+    hiddenLandmarks.clear();
+    for (const auto &key : settings.allKeys()) {
+        if (!key.startsWith("draw/") || settings.value(key).toBool()) continue;
+        const auto path = key.mid(4);
+        if (landmarkForSignal(path + "/x")) hiddenLandmarks.insert(path);
+    }
+    updateLandmarkDrawing();
+    if (signalControlChanged)
+        for (const auto &point : (previous - hiddenLandmarks) | (hiddenLandmarks - previous))
+            signalControlChanged(point + "/draw");
+}
+
+void SignalPanel::updateLandmarkDrawing()
+{
+    for (auto &row : rows) {
+        if (!row.draw) continue;
+        const QSignalBlocker block(row.draw);
+        row.draw->setChecked(!hiddenLandmarks.contains(row.landmark));
+    }
+    if (landmarkDrawingChanged) landmarkDrawingChanged(hiddenLandmarks);
+}
+
 void SignalPanel::showBadge(Row &row)
 {
     const auto count = row.filter.chain().size();
-    row.item->setText(3, count ? QStringLiteral("≋ %1").arg(count) : QString());
-    row.item->setTextAlignment(3, Qt::AlignCenter);
-    row.item->setToolTip(3, count ? QStringLiteral("%1 filters").arg(count) : QString());
+    row.item->setText(4, count ? QStringLiteral("≋ %1").arg(count) : QString());
+    row.item->setTextAlignment(4, Qt::AlignCenter);
+    row.item->setToolTip(4, count ? QStringLiteral("%1 filters").arg(count) : QString());
 }
 
 // The row of a signal, in the pinned table or under its family
 void SignalPanel::buildItem(const QString &address, Row &row)
 {
-    const auto key = settingsKey(address);
     auto *view = row.pinned ? pinnedTable : table;
-    auto *item = row.pinned ? new SignalItem(pinnedTable, address) : new SignalItem(familyItem(signalFamily(address)), address);
+    auto *item = row.pinned ? new SignalItem(pinnedTable, address) : new SignalItem(familyItem(address.left(address.lastIndexOf('/'))), address);
     row.item = item;
 
     auto *nameCell = new QWidget;
@@ -336,14 +465,13 @@ void SignalPanel::buildItem(const QString &address, Row &row)
     pin->setChecked(row.pinned);
     pin->setToolTip(row.pinned ? "Unpin signal" : "Pin signal");
     pin->setAccessibleName(pin->toolTip());
-    connect(pin, &QToolButton::toggled, this, [this, address, key](bool enabled) {
-        QSettings().setValue(key + "/pinned", enabled);
-        moveSignal(address, enabled);
+    connect(pin, &QToolButton::toggled, this, [this, address](bool enabled) {
+        setSignalPinned(address, enabled);
     }, Qt::QueuedConnection);
     const auto landmarkLabel = bodyLandmarkLabel(address);
-    auto *name = new QLabel(landmarkLabel.isEmpty()
-        ? (row.pinned ? address : address.mid(signalFamily(address).size() + 1)) : landmarkLabel);
-    if (!landmarkLabel.isEmpty()) item->setData(0, Qt::AccessibleTextRole, landmarkLabel);
+    const auto shown = row.pinned ? address.toLower() : address.section('/', -1).toLower();
+    auto *name = new QLabel(shown);
+    item->setData(0, Qt::AccessibleTextRole, landmarkLabel.isEmpty() ? shown : landmarkLabel);
     name->setToolTip(address);
     name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     name->setAttribute(Qt::WA_TransparentForMouseEvents); // a click on the name selects the row
@@ -367,24 +495,34 @@ void SignalPanel::buildItem(const QString &address, Row &row)
 
     auto *send = new QCheckBox;
     send->setAccessibleName("Send " + address);
-    send->setToolTip(row.device ? QStringLiteral("Send to %1 › %2").arg(devices.nameOf(row.device), row.target)
-                                : QStringLiteral("Send to the OSC destinations. Right-click the signal to choose a device."));
-    send->setChecked(QSettings().value(key + "/send", false).toBool());
+    send->setChecked(row.sending);
     auto *sendCell = new QWidget;
     auto *sendLayout = new QHBoxLayout(sendCell);
     sendLayout->setContentsMargins(0, 0, 0, 0);
     sendLayout->addWidget(send, 0, Qt::AlignCenter);
     view->setItemWidget(item, 2, sendCell);
     row.send = send;
-    QWidget *hoverWidgets[] = {nameCell, pin, meter, sendCell, send};
-    for (auto *widget : hoverWidgets) watchHover(widget);
-    meter->setEnabled(sending && send->isChecked());
-    connect(send, &QCheckBox::toggled, this, [this, address, key](bool enabled) {
-        auto &r = rows[address];
-        r.sent = r.deviceSent = false;
-        r.meter->setEnabled(sending && enabled);
-        QSettings().setValue(key + "/send", enabled);
+    send->setToolTip(QStringLiteral("Send this signal to all OSC outputs configured in Devices."));
+    meter->setEnabled(send->isChecked());
+    connect(send, &QCheckBox::toggled, this, [this, address](bool enabled) {
+        setSignalSending(address, enabled);
     });
+    if (!row.landmark.isEmpty()) {
+        auto *draw = new QCheckBox;
+        const auto point = row.landmark;
+        draw->setAccessibleName(QStringLiteral("Draw ") + address);
+        draw->setToolTip(QStringLiteral("Draw %1 in the tracking overlay. All axes share this setting.").arg(point));
+        draw->setChecked(!hiddenLandmarks.contains(row.landmark));
+        auto *cell = new QWidget;
+        auto *layout = new QHBoxLayout(cell);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(draw, 0, Qt::AlignCenter);
+        view->setItemWidget(item, 3, cell);
+        row.draw = draw;
+        connect(draw, &QCheckBox::toggled, this, [this, point](bool enabled) {
+            setLandmarkDrawn(point, enabled);
+        });
+    }
     showBadge(row);
     resizePinnedTable();
 }
@@ -394,9 +532,9 @@ SignalPanel::Row SignalPanel::makeRow(const QString &address, const QSettings &s
     if (signalKnown) signalKnown(address);
     const auto key = settingsKey(address);
     Row row;
-    row.device = settings.value(key + "/targetDevice").toULongLong();
-    row.target = settings.value(key + "/targetPath").toString();
-    row.pinned = settings.value(key + "/pinned", false).toBool();
+    if (const auto landmark = landmarkForSignal(address)) row.landmark = landmarkPath(*landmark);
+    row.pinned = settings.value(key + "/pinned").toBool();
+    row.sending = settings.value(key + "/send").toBool();
     row.filter.setChain(chainFromText(settings.value(key + "/filters").toString()));
     buildItem(address, row);
     return row;
@@ -404,11 +542,19 @@ SignalPanel::Row SignalPanel::makeRow(const QString &address, const QSettings &s
 
 void SignalPanel::select(const QString &address)
 {
-    selected = address;
     for (auto &row : rows) row.filter.setTraced(false);
     const auto row = rows.find(address);
-    if (row != rows.end()) row->filter.setTraced(editor->isVisible()); // only the one looked at is traced
-    editor->setSignal(filterSignal(address), chainOf(address));
+    if (landmarkSelected) landmarkSelected(row == rows.end() ? std::nullopt : landmarkForSignal(address));
+    if (row == rows.end()) {
+        selected.clear();
+        filterPane->setCurrentIndex(0);
+        editor->clearSignal();
+        return;
+    }
+    selected = address;
+    editor->setSignal(filterSignal(address), row->filter.chain());
+    filterPane->setCurrentWidget(editor);
+    row->filter.setTraced(true);
 }
 
 void SignalPanel::setChainOf(const QString &address, FilterChain chain)
@@ -416,15 +562,6 @@ void SignalPanel::setChainOf(const QString &address, FilterChain chain)
     setChain(address, std::move(chain), true);
     if (address == selected) editor->setSignal(filterSignal(address), chainOf(address));
 }
-
-void SignalPanel::setFiltersShown(bool shown)
-{
-    editor->setVisible(shown);
-    const auto row = rows.find(selected);
-    if (row != rows.end()) row->filter.setTraced(shown);
-}
-
-bool SignalPanel::filtersShown() const { return !editor->isHidden(); }
 
 void SignalPanel::setChain(const QString &address, FilterChain chain, bool save)
 {
@@ -444,7 +581,7 @@ void SignalPanel::familyMenu(const QString &family, const QPoint &globalPosition
 {
     QStringList members;
     for (auto i = rows.cbegin(); i != rows.cend(); ++i)
-        if (signalFamily(i.key()) == family) members << i.key();
+        if (i.key().startsWith(family + '/')) members << i.key();
     if (members.isEmpty()) return;
     const auto each = [this, members](const std::function<FilterChain(const QString &, FilterChain)> &change) {
         for (const auto &address : members) {
@@ -489,22 +626,18 @@ SignalPanel::~SignalPanel() { closeDeviceManager(); }
 
 void SignalPanel::saveDevices()
 {
-    QSettings().setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
+    if (!restoringDevices)
+        QSettings().setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
 }
 
 void SignalPanel::restoreDevices(const QSettings &settings)
 {
     closeDeviceManager(); // its undo history is that of the devices as they were
+    restoringDevices = true;
     devices.fromJson(QJsonDocument::fromJson(settings.value("devices/registry").toByteArray()).object());
-    updateDeviceReferences();
-    submitDmx();
-}
-
-void SignalPanel::submitDmx()
-{
-    const auto &outputs = devices.dmxOutputs();
-    dmx.follow(outputs);
-    dmx.submit(pxs::dmx::toWire(devices.dmxUniverses(), outputs));
+    devices.setMuted(pxs::devices::Kind::Osc, settings.value("osc/muted", false).toBool());
+    restoringDevices = false;
+    refreshOscOutputs();
 }
 
 void SignalPanel::showDevices()
@@ -520,115 +653,68 @@ void SignalPanel::closeDeviceManager()
     deviceContext.reset();
 }
 
-// The Device Manager of every PixelStereo application: the addresses (OSC, OSCQuery, MIDI) and the DMX outputs the devices keep.
-// The panel sends its own DMX, so the DMX page has no sender: its grid only shows the network.
 void SignalPanel::buildDeviceManager()
 {
     namespace dm = pxs::devicemanager;
-    namespace icons = pxs::devicemanager::railicons;
-    using dm::Kind;
-    // The application's name without its version: it names the DMX source of a new output
     deviceContext = std::make_unique<dm::Context>(devices, QStringLiteral("MpOsc"));
     auto *manager = new dm::Manager(*deviceContext);
-    const auto count = [this](Kind kind) {
-        return [this, kind] {
-            int n = 0;
-            for (const auto *device : devices.all()) n += device->kind == kind;
-            return n;
-        };
-    };
-    const auto online = [this](Kind kind) {
-        return [this, kind] {
-            for (const auto *device : devices.all()) {
-                if (device->kind != kind) continue;
-                if (devices.online(device->id)) return true;
-                for (const auto &patch : device->patches)
-                    if (devices.patchOnline(patch)) return true;
-            }
+    const int page = manager->addPage({
+        QStringLiteral("OSC"), QStringLiteral("Receivers for enabled signals"), dm::railicons::osc,
+        new dm::OscPage(*deviceContext), dm::Kind::Osc, QStringLiteral("Nothing is sent to OSC devices."),
+        [this] {
+            int count = 0;
+            for (const auto *device : devices.all()) count += device->kind == dm::Kind::Osc;
+            return count;
+        },
+        [this] {
+            for (const auto id : oscOutputs)
+                if (devices.online(id)) return true;
             return false;
-        };
-    };
-    manager->addPage({QStringLiteral("OSC"), QStringLiteral("Receivers to send messages to"), icons::osc,
-                      new dm::OscPage(*deviceContext), Kind::Osc, QStringLiteral("Nothing is sent to an OSC device."),
-                      count(Kind::Osc), online(Kind::Osc)});
-    manager->addPage({QStringLiteral("OSCQuery"), QStringLiteral("Servers found on the network, their values and controls"),
-                      icons::oscquery, new dm::OscQueryPage(*deviceContext), Kind::OscQuery,
-                      QStringLiteral("The trees of the servers are not shown, and nothing is written to them."),
-                      count(Kind::OscQuery), online(Kind::OscQuery)});
-    manager->addPage({QStringLiteral("MIDI"), QStringLiteral("Devices, the ports they are on, and what comes in"), icons::midi,
-                      new dm::MidiPage(*deviceContext), Kind::Midi,
-                      QStringLiteral("Nothing is sent to MIDI and no input is heard. The ports stay declared."),
-                      count(Kind::Midi), online(Kind::Midi)});
-    // The two inputs (Art-Net, sACN) are the machine's, not the configuration's, and off until they are switched on
-    auto *dmxPage = new dm::DmxPage(*deviceContext);
-    QList<dm::DmxInput> inputs{dm::DmxInput::fromJson({}, false), dm::DmxInput::fromJson({}, true)};
-    for (auto &input : inputs) input.enabled = false;
-    const auto saved = QJsonDocument::fromJson(QSettings().value("deviceManager/dmxInputs").toByteArray()).array();
-    if (saved.size() == 2)
-        inputs = {dm::DmxInput::fromJson(saved.at(0).toObject(), false), dm::DmxInput::fromJson(saved.at(1).toObject(), true)};
-    dmxPage->setInputs(inputs);
-    connect(dmxPage, &dm::DmxPage::inputsEdited, this, [dmxPage] {
-        QJsonArray list;
-        for (const auto &input : dmxPage->inputs()) list.append(input.toJson());
-        QSettings().setValue("deviceManager/dmxInputs", QJsonDocument(list).toJson(QJsonDocument::Compact));
+        }
     });
-    manager->addPage({QStringLiteral("DMX"), QStringLiteral("Art-Net and sACN outputs and inputs, and the network monitor"),
-                      icons::dmx, dmxPage, std::nullopt, QString(), // the panel sends its own DMX: the rail cannot mute it
-                      [this] { return int(devices.dmxOutputs().size()); },
-                      [this] {
-                          for (const auto &output : devices.dmxOutputs())
-                              if (output.enabled) return true;
-                          return false;
-                      }});
-    manager->showPage(0);
+    manager->showPage(page);
     deviceWindow = new pxs::devices::DeviceManagerWindow(this, manager);
 }
 
-void SignalPanel::updateDeviceReferences()
+void SignalPanel::refreshOscOutputs()
 {
-    QSettings settings;
-    settings.beginGroup(QStringLiteral("signals"));
-    std::set<quint64> referenced;
-    for (const auto &key : settings.allKeys()) {
-        if (!key.endsWith(QLatin1String("/targetDevice"))) continue;
-        const quint64 id = settings.value(key).toULongLong();
-        if (id) referenced.insert(id);
+    using namespace pxs::devices;
+    oscOutputs.clear();
+    for (const auto *device : devices.all()) {
+        if (device->kind != Kind::Osc) continue;
+        const auto &patches = device->patches;
+        if (std::any_of(patches.begin(), patches.end(), [](const Patch &patch) { return patch.direction == Direction::Out; }))
+            oscOutputs.insert(device->id);
     }
-    devices.setReferencedDevices(std::move(referenced));
+    for (auto &row : rows) row.sentTo.intersect(oscOutputs);
 }
 
-void SignalPanel::signalTargetMenu(const QString &address, const QPoint &position)
+std::pair<int, int> SignalPanel::sendOsc(const QString &address, Row &row, double value, bool available)
 {
-    QMenu menu;
-    const auto choose = [this, address](quint64 id, const QString &path) {
-        auto it = rows.find(address);
-        if (it == rows.end()) return;
-        it->device = id;
-        it->target = path;
-        it->sent = it->deviceSent = false;
-        it->send->setToolTip(id ? QStringLiteral("Send to %1 › %2").arg(devices.nameOf(id), path)
-                                : QStringLiteral("Send to the OSC destinations. Right-click the signal to choose a device."));
-        QSettings settings;
-        const auto key = settingsKey(address);
-        settings.setValue(key + "/targetDevice", id);
-        settings.setValue(key + "/targetPath", path);
-        updateDeviceReferences();
-    };
-    const auto &row = rows.value(address);
-    auto *osc = menu.addAction(QStringLiteral("OSC destinations"), this, [choose] { choose(0, {}); });
-    osc->setCheckable(true);
-    osc->setChecked(!row.device);
-    pxs::devices::addDeviceTargets(menu.addMenu(QStringLiteral("Devices")), devices, this,
-        [choose](quint64 id, const ParamInfo &p) { choose(id, p.path); }, row.device, row.target);
-    menu.exec(position);
+    if (devices.mute().muted(pxs::devices::Kind::Osc)) return {};
+    const auto type = signalType(address);
+    const auto sample = type == SignalType::Float ? pxs::core::Value(static_cast<float>(value))
+                                                  : pxs::convert::toValue(signalValue(type, value));
+    const std::vector<pxs::core::Value> args{sample};
+    const auto &targets = available ? oscOutputs : row.sentTo;
+    int sent = 0, errors = 0;
+    QSet<quint64> released;
+    for (const auto id : targets) {
+        if (devices.sendEvent(id, address, args)) {
+            ++sent;
+            if (available) row.sentTo.insert(id);
+            else released.insert(id);
+        } else {
+            ++errors;
+        }
+    }
+    row.sentTo.subtract(released);
+    return {sent, errors};
 }
 
-QString SignalPanel::update(const QJsonObject &frame, const QString &destinations, bool sendEnabled)
+QString SignalPanel::update(const QJsonObject &frame)
 {
     const auto values = signalsFor(frame);
-    QList<Destination> targets;
-    const bool valid = parseDestinations(destinations, targets);
-    const bool armed = sendEnabled && valid;
     const double dt = std::clamp(clock.restart() / 1000.0, .001, .5);
     bool added = false;
     for (auto i = values.begin(); i != values.end(); ++i)
@@ -637,7 +723,8 @@ QString SignalPanel::update(const QJsonObject &frame, const QString &destination
             added = true;
         }
     if (added) applyQuery();
-    int messages = 0, deviceWrites = 0, errors = 0;
+    int deviceWrites = 0, errors = 0;
+    bool activeOscSignals = false;
     for (auto i = rows.begin(); i != rows.end(); ++i) {
         const auto &address = i.key();
         const bool available = values.contains(address);
@@ -665,42 +752,19 @@ QString SignalPanel::update(const QJsonObject &frame, const QString &destination
             editor->setTrace(available, available ? values.value(address) : 0.0, i->filter.afterEach());
         if (signalFired && (available || (lost && type == SignalType::Bool)))
             signalFired(address, signalValue(type, output));
-        if (i->device) {
-            if (!sendEnabled || !i->send->isChecked()) {
-                i->deviceSent = false;
-            } else if (available || i->deviceSent) {
-                if (devices.send(i->device, i->target, available ? output : 0)) {
-                    i->deviceSent = available;
-                    ++deviceWrites;
-                } else {
-                    ++errors;
-                }
-            }
-            continue;
-        }
-        if (!armed || !i->send->isChecked()) { i->sent = false; continue; }
-        if (!available && !i->sent) continue;
-        // A signal that is gone is told once as 0 (off)
-        const double outgoing = available ? output : 0;
-        osc::Message message;
-        switch (type) {
-        case SignalType::Bool: message = {address, outgoing >= 0.5 ? "T" : "F", {}}; break;
-        case SignalType::Int: message = {address, "i", {int(std::lround(outgoing))}}; break;
-        case SignalType::Float: message = {address, "f", {outgoing}}; break;
-        }
-        const auto packet = osc::encode(message);
-        bool delivered = true;
-        for (const auto &target : targets) {
-            if (udp.writeDatagram(packet, target.ip, target.port) < 0) { ++errors; delivered = false; }
-            else ++messages;
-        }
-        if (delivered) i->sent = available;
+        const bool sendValue = available && i->sending;
+        activeOscSignals |= sendValue;
+        if (!sendValue && i->sentTo.isEmpty()) continue;
+        const auto [sent, failed] = sendOsc(address, i.value(), sendValue ? output : 0, sendValue);
+        deviceWrites += sent;
+        errors += failed;
     }
-    QString label = sendEnabled && !valid ? "Invalid OSC destination" :
-                    QString("%1 live signals · %2 OSC datagrams").arg(values.size()).arg(messages);
+    QString label = QStringLiteral("%1 live signals").arg(values.size());
     for (const auto &key : frame.keys())
         if (key == "error" || key.endsWith("_error")) label += " · " + frame.value(key).toString();
-    if (deviceWrites) label += QStringLiteral(" · %1 device signals").arg(deviceWrites);
+    if (activeOscSignals && oscOutputs.isEmpty()) label += QStringLiteral(" · No OSC output configured");
+    else if (activeOscSignals && devices.mute().muted(pxs::devices::Kind::Osc)) label += QStringLiteral(" · OSC muted");
+    if (deviceWrites) label += QStringLiteral(" · %1 OSC sends").arg(deviceWrites);
     if (errors) label += QString(" · %1 send errors").arg(errors);
     return label;
 }

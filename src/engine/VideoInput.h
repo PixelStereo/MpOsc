@@ -22,7 +22,8 @@ public:
     Source source() const { return current; }
     // pixelLimit: the largest camera format to request, in pixels (0 = no limit). False when the device is unknown.
     bool startCamera(const QByteArray &deviceId, qint64 pixelLimit);
-    void openFile(const QString &path);
+    void openFile(const QString &path, qint64 positionMs = 0);
+    qint64 filePosition() const;
     void openShared(std::unique_ptr<SharedInput> receiver, bool allowFlip, QImage firstFrame);
     void stop();
 
@@ -46,5 +47,7 @@ private:
     std::unique_ptr<SharedInput> shared;
     Source current = Source::None;
     void receiveSharedFrame(QImage frame);
+    void seekOnLoad();
+    qint64 pendingPosition = 0;
     bool flip = false, flipAllowed = false;
 };

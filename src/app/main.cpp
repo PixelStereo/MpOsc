@@ -1,6 +1,7 @@
 #include "OscCodec.h"
 #include "SliderField.h"
 #include "Destinations.h"
+#include "Configuration.h"
 #include "MediaPipeClient.h"
 #include "MediaPipeRuntime.h"
 #include "SelfTest.h"
@@ -22,8 +23,6 @@
 #include "TrackingOverlay.h"
 
 #include <QtWidgets>
-#include <QSaveFile>
-#include <QTemporaryDir>
 #include <QCamera>
 #include <QMediaCaptureSession>
 #include <QMediaDevices>
@@ -108,7 +107,7 @@ public:
         startCameraButton = startCamera;
         startCamera->setEnabled(cameraChoice->count() != 0);
         auto *open = new QPushButton("Browse…");
-        auto *fileName = new QLabel("Choose a movie file");
+        fileName = new QLabel("Choose a movie file");
         fileName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         fileLayout->addWidget(fileName, 1);
         fileLayout->addWidget(open);
@@ -149,6 +148,11 @@ public:
             addInputMode(button, page, key);
             mode.page = inputModes->id(button);
             connect(choose, &QPushButton::clicked, this, [this, choose, &mode] {
+                if (&mode == &ndiMode && !ndiAvailable()) {
+                    mode.name->setText("NDI runtime required");
+                    status->setText("Install the NDI Runtime to receive NDI video.");
+                    return;
+                }
                 QMenu menu;
                 for (const auto &sender : streamSenders(mode)) {
                     auto *action = menu.addAction(sender.label);
@@ -170,7 +174,7 @@ public:
                 }
                 auto receiver = openStream(mode, choice->data().toString());
                 if (receiver)
-                    startStream(mode, choice->text(), std::move(receiver));
+                    startStream(mode, {choice->data().toString(), choice->text()}, std::move(receiver));
                 else
                     status->setText(QStringLiteral("Could not open %1 sender").arg(mode.label));
             });
@@ -185,6 +189,7 @@ public:
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         addStreamMode("OMT", "omt", omtMode);
 #endif
+        addStreamMode("NDI", "ndi", ndiMode);
         addInputMode(fileMode, filePage, "file");
         connect(inputModes, &QButtonGroup::idClicked, this, [this](int id) {
             if (inputPages->currentIndex() == id &&
@@ -271,17 +276,8 @@ public:
             updateSizeLabel();
         });
 
-        auto *oscBar = new QHBoxLayout;
-        destinations = new QLineEdit(settings.value("destinations", "127.0.0.1:5000").toString());
-        destinations->setPlaceholderText("127.0.0.1:5000 10.0.0.2:9999");
-        send = new QPushButton("Send outputs");
-        styleToggle(send);
-        send->setChecked(settings.value("osc/send", false).toBool());
-        oscBar->addWidget(new QLabel("Destinations"));
-        oscBar->addWidget(destinations, 1);
-        oscBar->addWidget(send);
-        layout->addLayout(oscBar);
         split = new QSplitter;
+        split->setChildrenCollapsible(false);
         picture = new VideoPreview;
         const QRectF fullFrame(0, 0, 1, 1);
         const auto savedRoi = settings.value("video/roi", fullFrame).toRectF().intersected(fullFrame);
@@ -291,7 +287,7 @@ public:
         previewLayout->setContentsMargins(0, 0, 0, 0);
         previewLayout->setSpacing(7);
         previewLayout->addWidget(picture, 1);
-        auto *previewTools = new QHBoxLayout;
+        auto *previewTools = new QGridLayout;
         auto *roi = new QPushButton("Draw ROI");
         auto *resetRoi = new QPushButton("Reset ROI");
         auto *mirror = new QPushButton("Mirror");
@@ -307,22 +303,24 @@ public:
         previewLandmarks = overlay;
         connect(mirror, &QPushButton::toggled, picture, [this](bool on) { picture->mirror = on; picture->update(); });
         connect(overlay, &QPushButton::toggled, picture, [this](bool on) { picture->showLandmarks = on; picture->update(); });
-        previewTools->addWidget(roi);
-        previewTools->addWidget(resetRoi);
-        previewTools->addStretch();
-        previewTools->addWidget(mirror);
-        previewTools->addWidget(overlay);
+        previewTools->addWidget(roi, 0, 0);
+        previewTools->addWidget(resetRoi, 0, 1);
+        previewTools->setColumnStretch(2, 1);
+        previewTools->addWidget(overlay, 0, 3);
+        previewTools->addWidget(mirror, 1, 0, 1, 2, Qt::AlignLeft);
+        previewTools->addWidget(landmarkSettingsButton(), 1, 3);
         auto *outputTools = new QHBoxLayout;
-        outputTools->addWidget(landmarkSettingsButton());
+        outputTools->addWidget(new QLabel("Outputs"));
         outputTools->addStretch();
 #ifdef Q_OS_MACOS
-        outputTools->addWidget(outputButton("Syphon Output", "syphon", sharedOutput, openSyphonOutput));
+        outputTools->addWidget(outputButton("Syphon", "syphon", sharedOutput, openSyphonOutput));
 #elif defined(Q_OS_WIN)
-        outputTools->addWidget(outputButton("Spout Output", "spout", sharedOutput, openSpoutOutput));
+        outputTools->addWidget(outputButton("Spout", "spout", sharedOutput, openSpoutOutput));
 #endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
-        outputTools->addWidget(outputButton("OMT Output", "omt", omtOutput, openOmtOutput));
+        outputTools->addWidget(outputButton("OMT", "omt", omtOutput, openOmtOutput));
 #endif
+        outputTools->addWidget(outputButton("NDI", "ndi", ndiOutput, openNdiOutput));
         loadPreviewOptions(settings);
         resolution = new QLabel("No video frame");
         telemetry = new QLabel(analysisStatus);
@@ -344,11 +342,8 @@ public:
         split->addWidget(previewPanel);
         signalPanel = new SignalPanel(nullptr, QStringLiteral(MPOSC_APP_NAME));
         split->addWidget(signalPanel);
-        filtersAction->setChecked(settings.value("window/filters", false).toBool());
-        signalPanel->setFiltersShown(filtersAction->isChecked());
-        connect(filtersAction, &QAction::toggled, this, [this](bool shown) { signalPanel->setFiltersShown(shown); });
         if (!split->restoreState(settings.value("window/split").toByteArray()))
-            split->setSizes({520, 600});
+            split->setSizes({375, 735});
         layout->addWidget(split, 1);
         status = new QLabel("Ready");
         hint = new QLabel;
@@ -394,27 +389,16 @@ public:
                 status->setText("Camera permission denied");
             }
         });
-        connect(open, &QPushButton::clicked, this, [this, fileName] {
-            QSettings settings;
-            const auto path = QFileDialog::getOpenFileName(this, "Open video", settings.value("video/lastDirectory").toString());
-            if (path.isEmpty()) return;
-            settings.setValue("video/lastDirectory", QFileInfo(path).absolutePath());
-            fileName->setText(QFileInfo(path).fileName());
-            stopSource();
-            video.openFile(path);
-            stopButton->setEnabled(true);
+        connect(open, &QPushButton::clicked, this, [this] {
+            const auto directory = QSettings().value("video/lastDirectory").toString();
+            const auto path = QFileDialog::getOpenFileName(this, "Open video", directory);
+            if (!path.isEmpty()) openMovie(path);
         });
         connect(cameraQuality, &QComboBox::currentIndexChanged, this, [this, startCamera] {
             QSettings().setValue("video/cameraQuality", cameraQuality->currentData());
             if (video.source() == VideoInput::Source::Camera) startCamera->click();
         });
         connect(stop, &QPushButton::clicked, this, [this] { stopSource(); });
-        connect(destinations, &QLineEdit::editingFinished, this, [this] {
-            QSettings().setValue("destinations", destinations->text());
-            signalPanel->resetSent();
-        });
-        connect(send, &QPushButton::toggled, this, [this](bool on) { signalPanel->setSending(on); });
-        signalPanel->setSending(send->isChecked());
         connect(&mediapipe, &MediaPipeClient::statusChanged, this, [this](const QString &text, const QString &details) {
             analysisStatus = text;
             telemetry->setText(text);
@@ -439,7 +423,7 @@ public:
             picture->showFrame(submittedSource, current ? result : QJsonObject(), region);
             if (current) {
                 updateTelemetry(result);
-                status->setText(signalPanel->update(result, destinations->text(), send->isChecked()));
+                status->setText(signalPanel->update(result));
                 publishFrame(submittedSource, submittedRoi, result);
             }
         });
@@ -490,6 +474,7 @@ public:
         signalPanel->setFilter(settings.value("window/search").toString());
         // The signals are listed in the namespace (what MpOsc sends, to the destinations it has itself) before the rows
         // saved in the settings are made
+        signalPanel->setSignalControlChanged([this](const QString &address) { tree.changed(pxs::convert::toUtf8(address)); });
         signalPanel->setSignalKnown([this](const QString &address) {
             const std::string path = pxs::convert::toUtf8(address);
             if (tree.find(path)) return;
@@ -503,6 +488,7 @@ public:
             } else {
                 tree.addSignal(path, pxs::convert::toUtf8(signalTypeTag(type)), "A tracking signal MpOsc sends to its destinations");
             }
+            signalPanel->addOscSignalControls(tree, address);
         });
         signalPanel->setSignalFired([this](const QString &address, const QVariant &value) {
             const auto path = pxs::convert::toUtf8(address);
@@ -515,7 +501,11 @@ public:
                 tree.fire(path, {pxs::convert::toValue(value)});
             }
         });
-        signalPanel->setLandmarkHovered([this](int index) { picture->highlightLandmark(index); });
+        signalPanel->setLandmarkSelected([this](std::optional<LandmarkRef> landmark) { picture->highlightLandmark(landmark); });
+        signalPanel->setLandmarkDrawingChanged([this](const QSet<QString> &hidden) {
+            picture->overlayOptions.hiddenLandmarks = hidden;
+            picture->update();
+        });
         signalPanel->restoreRows(settings);
         exposeControls(settings);
         selectInputMode(settings.value("video/inputMode", "camera").toString());
@@ -525,7 +515,6 @@ public:
     void storeSettings(QSettings &settings)
     {
         settings.setValue("window/search", signalPanel->filter());
-        settings.setValue("window/filters", filtersAction->isChecked());
         settings.setValue("window/geometry", saveGeometry());
         settings.setValue("window/split", split->saveState());
         if (cameraChoice->currentIndex() >= 0)
@@ -541,12 +530,19 @@ public:
         settings.setValue("window/mirror", previewMirror->isChecked());
         settings.setValue("window/landmarks", previewLandmarks->isChecked());
         settings.setValue("video/roi", picture->roi);
-        for (const auto &[key, field] : previewFields) settings.setValue(key, field->value());
+        for (const auto &entry : previewFields) settings.setValue(entry.key, *entry.value);
         settings.setValue("overlay/hands", landmarkHands->currentIndex());
         settings.setValue("overlay/handLabels", landmarkLabels->isChecked());
         settings.setValue("overlay/handConfidence", landmarkConfidence->isChecked());
-        settings.setValue("osc/send", send->isChecked());
-        settings.setValue("destinations", destinations->text());
+        const bool sourceActive = video.source() != VideoInput::Source::None || pendingStream || missingMovie;
+        settings.setValue("source/active", sourceActive);
+        settings.setValue("source/file", moviePath);
+        settings.setValue("source/positionMs", video.source() == VideoInput::Source::File ? video.filePosition() : moviePosition);
+        const auto &sender = pendingStream ? requestedSender : activeSender;
+        settings.setValue("source/senderId", sender.id);
+        settings.setValue("source/senderName", sender.label);
+        for (const auto *output : {&sharedOutput, &omtOutput, &ndiOutput})
+            if (output->enabledAction) settings.setValue("output/" + output->key + "/enabled", bool(output->sender));
     }
 
     ~Window() override
@@ -557,7 +553,9 @@ public:
         stopSource();
         mediapipe.shutdown();
         service.reset();
-        signalPanel->setLandmarkHovered({});
+        signalPanel->setSignalControlChanged({});
+        signalPanel->setLandmarkSelected({});
+        signalPanel->setLandmarkDrawingChanged({});
         // Bound widgets unregister their observers when destroyed, while the tree is still alive.
         qDeleteAll(findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
     }
@@ -565,6 +563,8 @@ public:
 private:
     struct Output {
         std::unique_ptr<VideoOutput> sender;
+        QString key;
+        QAction *enabledAction = nullptr;
         int videoOpacity = 100;
         int landmarkOpacity = 100;
     };
@@ -582,15 +582,18 @@ private:
     void percentField(QFormLayout *form, const QString &label, const QString &key,
                       int &value, int minimum = 0, int maximum = 100)
     {
-        auto *field = new QSpinBox;
+        auto *field = new SliderField;
+        field->setDecimals(0);
         field->setRange(minimum, maximum);
+        field->setSingleStep(1);
+        field->setMinimumWidth(180);
+        field->setAccessibleName(label);
         field->setSuffix(" %");
         field->setValue(value);
-        field->setProperty("defaultValue", value);
         form->addRow(label, field);
-        previewFields.emplace_back(key, field);
-        connect(field, &QSpinBox::valueChanged, this, [this, &value](int percent) {
-            value = percent;
+        previewFields.push_back({key, field, &value, value});
+        connect(field, &SliderField::valueEdited, this, [this, &value](double percent) {
+            value = qRound(percent);
             picture->update();
         });
     }
@@ -611,7 +614,7 @@ private:
         });
         percentField(form, "Min. hand label confidence", "overlay/confidence", options.confidence);
         percentField(form, "Min. pose visibility", "overlay/poseVisibility", options.poseVisibility);
-        percentField(form, "Line thickness", "overlay/strokeScale", options.strokeScale, 10, 400);
+        percentField(form, "Line thickness", "overlay/strokeScale", options.strokeScale, 0, 400);
         percentField(form, "Point size", "overlay/pointScale", options.pointScale, 0, 400);
         const auto addToggle = [&](const QString &label, bool &value) {
             auto *toggle = new QCheckBox(label);
@@ -632,20 +635,29 @@ private:
                               std::unique_ptr<VideoOutput> (*openOutput)(const QString &))
     {
         auto *button = new QPushButton(label);
+        button->setObjectName("videoOutput");
+        button->setToolTip(QStringLiteral("%1 video output is off").arg(label));
         auto *menu = new QMenu(button);
         button->setMenu(menu);
         auto *enabled = menu->addAction("Enable output");
         enabled->setCheckable(true);
-        connect(enabled, &QAction::toggled, this, [this, enabled, &output, openOutput, label](bool on) {
-            if (!on) {
-                output.sender.reset();
-                return;
-            }
-            output.sender = openOutput(QStringLiteral("MpOsc Landmarks"));
-            if (output.sender) return;
+        output.key = key;
+        output.enabledAction = enabled;
+        connect(enabled, &QAction::toggled, this, [this, button, enabled, &output, openOutput, label](bool on) {
+            if (on) output.sender = openOutput(QStringLiteral("MpOsc Landmarks"));
+            else output.sender.reset();
+            const bool active = bool(output.sender);
+            button->setProperty("active", active);
+            button->setToolTip(active ? QStringLiteral("%1 video output is on").arg(label)
+                                      : QStringLiteral("%1 video output is off").arg(label));
+            button->style()->unpolish(button);
+            button->style()->polish(button);
+            if (!on || active) return;
             const QSignalBlocker block(enabled);
             enabled->setChecked(false);
-            status->setText(QStringLiteral("Could not start %1").arg(label));
+            status->setText(output.key == "ndi" && !ndiAvailable()
+                ? QStringLiteral("Install the NDI Runtime to publish NDI video.")
+                : QStringLiteral("Could not start the %1 output").arg(label));
         });
         auto *form = menuForm(menu);
         percentField(form, "Video opacity", "output/" + key + "/videoOpacity", output.videoOpacity);
@@ -655,8 +667,11 @@ private:
 
     void loadPreviewOptions(const QSettings &settings)
     {
-        for (const auto &[key, field] : previewFields)
-            field->setValue(settings.value(key, field->property("defaultValue")).toInt());
+        for (const auto &entry : previewFields) {
+            entry.field->setValue(settings.value(entry.key, entry.defaultValue).toInt());
+            *entry.value = qRound(entry.field->value());
+        }
+        picture->update();
         landmarkHands->setCurrentIndex(qBound(0, settings.value("overlay/hands", 0).toInt(), landmarkHands->count() - 1));
         landmarkLabels->setChecked(settings.value("overlay/handLabels", true).toBool());
         landmarkConfidence->setChecked(settings.value("overlay/handConfidence", true).toBool());
@@ -666,8 +681,6 @@ private:
     // going through its own widget, so that writing it from outside does what a click does
     void exposeControls(const QSettings &settings)
     {
-        pxs::bindToggle(tree, "/osc/send", send, "Send the enabled signals to their selected outputs");
-        pxs::bindText(tree, "/osc/destinations", destinations, "host:port entries separated by spaces");
         pxs::bindNumber(tree, "/detection/confidence", minDetection, "Confidence needed to acquire a new subject");
         pxs::bindNumber(tree, "/detection/tracking", minTracking, "Confidence needed to keep tracking between frames");
         pxs::bindNumber(tree, "/detection/hands", maxHands, "Maximum simultaneous hand detections");
@@ -686,7 +699,7 @@ private:
             service.reset();
     }
 
-    void selectInputMode(const QString &key)
+    void selectInputMode(const QString &key, bool discover = true)
     {
         int id = 0;
         for (auto *button : inputModes->buttons()) {
@@ -696,14 +709,7 @@ private:
         }
         if (auto *button = inputModes->button(id)) button->setChecked(true);
         inputPages->setCurrentIndex(id);
-        activateStreamMode();
-    }
-
-    static bool configurationKey(const QString &key)
-    {
-        if (key.startsWith("signals/body/landmark/")) return false;
-        return key == "destinations" || key.startsWith("signals/") || key.startsWith("video/") ||
-               key.startsWith("window/") || key.startsWith("osc/") || key.startsWith("devices/");
+        if (discover) activateStreamMode();
     }
 
     void installMenus(QVBoxLayout *layout)
@@ -734,13 +740,6 @@ private:
         auto *saveAs = file->addAction("Save &As…");
         saveAs->setShortcut(QKeySequence::SaveAs);
         connect(saveAs, &QAction::triggered, this, [this] { saveConfiguration(true); });
-
-        auto *view = bar->addMenu("&View");
-        filtersAction = view->addAction("Signal &Filters");
-        filtersAction->setCheckable(true);
-        filtersAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M)); // Command on a Mac
-        filtersAction->setToolTip("The filters of the selected signal, with the signal before and after each one");
-        HoverHints::watch(view);
 
         auto *window = bar->addMenu("&Window");
         auto *deviceManager = window->addAction("Device Manager");
@@ -816,27 +815,11 @@ private:
         if (saveAs || path.isEmpty()) path = QFileDialog::getSaveFileName(this, "Save MpOsc configuration", path, "MpOsc (*.mposc)");
         if (path.isEmpty()) return;
         if (!path.endsWith(".mposc", Qt::CaseInsensitive)) path += ".mposc";
-        QTemporaryDir staging;
-        if (!staging.isValid()) {
-            QMessageBox::warning(this, "MpOsc", "Could not create a temporary configuration file.");
-            return;
-        }
         QSettings local;
         storeSettings(local);
-        QSettings snapshot(staging.filePath("snapshot.ini"), QSettings::IniFormat);
-        for (const auto &key : local.allKeys())
-            if (configurationKey(key)) snapshot.setValue(key, local.value(key));
-        snapshot.setValue("formatVersion", 1);
-        snapshot.sync();
-        QFile data(snapshot.fileName());
-        QSaveFile file(path);
-        if (snapshot.status() != QSettings::NoError || !data.open(QIODevice::ReadOnly) || !file.open(QIODevice::WriteOnly)) {
-            QMessageBox::warning(this, "MpOsc", "Could not save the configuration.");
-            return;
-        }
-        const auto bytes = data.readAll();
-        if (data.error() != QFileDevice::NoError || file.write(bytes) != bytes.size() || !file.commit()) {
-            QMessageBox::warning(this, "MpOsc", "Could not save the configuration.");
+        QString error;
+        if (!mposc::saveConfigurationFile(path, local, error)) {
+            QMessageBox::warning(this, "MpOsc", QStringLiteral("Could not save the configuration. %1").arg(error));
             return;
         }
         rememberConfiguration(path);
@@ -847,17 +830,15 @@ private:
     {
         if (path.isEmpty()) path = QFileDialog::getOpenFileName(this, "Open MpOsc configuration", configurationPath, "MpOsc (*.mposc)");
         if (path.isEmpty()) return;
-        const QSettings snapshot(path, QSettings::IniFormat);
-        if (snapshot.value("formatVersion").toInt() != 1 || snapshot.status() != QSettings::NoError) {
-            QMessageBox::warning(this, "MpOsc", "This file is not a supported MpOsc configuration.");
+        QString error;
+        const auto configuration = mposc::readConfigurationFile(path, error);
+        if (!configuration) {
+            QMessageBox::warning(this, "MpOsc", QStringLiteral("Could not open the configuration. %1").arg(error));
             return;
         }
         stopSource();
         QSettings local;
-        for (const auto &group : {"signals", "video", "window", "osc", "destinations", "devices"}) local.remove(group);
-        for (const auto &key : snapshot.allKeys()) {
-            if (configurationKey(key)) local.setValue(key, snapshot.value(key));
-        }
+        mposc::applyConfigurationSettings(local, *configuration);
         local.sync();
         signalPanel->clear();
         restoreGeometry(local.value("window/geometry").toByteArray());
@@ -869,7 +850,8 @@ private:
 #else
         video.setSharedFlip(local.value("video/sharedFlip", false).toBool());
 #endif
-        selectInputMode(local.value("video/inputMode", "camera").toString());
+        const auto inputMode = local.value("video/inputMode", "camera").toString();
+        selectInputMode(inputMode, !local.contains("source/active"));
         const int mask = local.value("video/trackingMask", 4).toInt();
         faceTracking->setChecked(mask & 4);
         handTracking->setChecked(mask & 2);
@@ -877,17 +859,66 @@ private:
         const QRectF fullFrame(0, 0, 1, 1);
         const auto selection = local.value("video/roi", fullFrame).toRectF().intersected(fullFrame);
         picture->roi = selection.isEmpty() ? fullFrame : selection;
-        destinations->setText(local.value("destinations", "127.0.0.1:5000").toString());
-        send->setChecked(local.value("osc/send", false).toBool());
         signalPanel->setFilter(local.value("window/search").toString());
         previewMirror->setChecked(local.value("window/mirror", false).toBool());
         previewLandmarks->setChecked(local.value("window/landmarks", true).toBool());
         loadDetectionOptions(local);
         loadPreviewOptions(local);
         signalPanel->restoreDevices(local);
+        signalPanel->restoreLandmarkDrawing(local);
         signalPanel->restoreRows(local);
         rememberConfiguration(path);
         status->setText("Configuration loaded");
+        for (auto *output : {&sharedOutput, &omtOutput, &ndiOutput})
+            if (output->enabledAction && local.contains("output/" + output->key + "/enabled"))
+                output->enabledAction->setChecked(local.value("output/" + output->key + "/enabled").toBool());
+        recallSource(local, path, inputMode, camera);
+    }
+
+    void openMovie(const QString &path, qint64 position = 0)
+    {
+        stopSource();
+        moviePath = QFileInfo(path).absoluteFilePath();
+        fileName->setText(QFileInfo(moviePath).fileName());
+        QSettings().setValue("video/lastDirectory", QFileInfo(moviePath).absolutePath());
+        video.openFile(moviePath, position);
+        stopButton->setEnabled(true);
+    }
+
+    void recallSource(const QSettings &settings, const QString &project, const QString &mode, int camera)
+    {
+        moviePath = mposc::resolveVideoPath(project, settings.value("source/file").toString());
+        moviePosition = std::max(qint64(0), settings.value("source/positionMs").toLongLong());
+        fileName->setText(moviePath.isEmpty() ? QStringLiteral("Choose a movie file") : QFileInfo(moviePath).fileName());
+        if (!settings.value("source/active").toBool()) return;
+
+        if (mode == "file") {
+            const QFileInfo original(moviePath);
+            if (original.isFile() && original.isReadable()) {
+                openMovie(moviePath, moviePosition);
+                return;
+            }
+
+            missingMovie = true;
+            fileName->setText(QStringLiteral("Missing video · %1").arg(original.fileName()));
+            status->setText("Video file missing");
+            QMessageBox notice(QMessageBox::Warning, "Video file missing",
+                               QStringLiteral("MpOsc could not open the saved video at:\n%1").arg(moviePath),
+                               QMessageBox::Cancel, this);
+            const auto *relink = notice.addButton(QStringLiteral("Relink…"), QMessageBox::AcceptRole);
+            notice.exec();
+            if (notice.clickedButton() != relink) return;
+            const auto path = QFileDialog::getOpenFileName(this, "Relink video", QFileInfo(project).absolutePath());
+            if (!path.isEmpty()) {
+                status->setText("Video relinked");
+                openMovie(path, moviePosition);
+            }
+        } else if (mode == "camera") {
+            if (camera >= 0) startCameraButton->click();
+            else status->setText("Saved camera is unavailable. Choose a camera to continue.");
+        } else {
+            activateStreamMode({settings.value("source/senderId").toString(), settings.value("source/senderName").toString()});
+        }
     }
 
     struct StreamMode {
@@ -903,6 +934,8 @@ private:
 
     QList<SharedSender> streamSenders(const StreamMode &mode)
     {
+        if (&mode == &ndiMode)
+            return withoutOutput(ndiSenders(), ndiOutput.sender);
         if (&mode == &omtMode)
             return withoutOutput(omtSenders(), omtOutput.sender);
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
@@ -914,15 +947,13 @@ private:
 
     static QList<SharedSender> withoutOutput(QList<SharedSender> senders, const std::unique_ptr<VideoOutput> &output)
     {
-        if (output) {
-            const auto id = output->senderId();
-            senders.removeIf([&](const SharedSender &sender) { return sender.id == id; });
-        }
+        if (output) senders.removeIf([&](const SharedSender &sender) { return output->matchesSender(sender.id); });
         return senders;
     }
 
     std::unique_ptr<SharedInput> openStream(const StreamMode &mode, const QString &id)
     {
+        if (&mode == &ndiMode) return openNdiSender(id);
         if (&mode == &omtMode) return openOmtSender(id);
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         return openSharedSender(id);
@@ -931,16 +962,24 @@ private:
 #endif
     }
 
-    void activateStreamMode()
+    void activateStreamMode(SharedSender wanted = {})
     {
-        for (auto *mode : {&sharedMode, &omtMode}) {
+        for (auto *mode : {&sharedMode, &omtMode, &ndiMode}) {
             if (mode->page != inputPages->currentIndex() || !mode->name) continue;
             if (mode == &omtMode && !omtAvailable()) {
                 mode->name->setText("OMT runtime unavailable");
                 return;
             }
+            if (mode == &ndiMode && !ndiAvailable()) {
+                mode->name->setText("NDI runtime required");
+                status->setText("Install the NDI Runtime to receive NDI video.");
+                return;
+            }
             pendingStream = mode;
-            mode->name->setText(QStringLiteral("Waiting for a %1 sender…").arg(mode->label));
+            requestedSender = std::move(wanted);
+            mode->name->setText(requestedSender.label.isEmpty()
+                ? QStringLiteral("Waiting for a %1 sender…").arg(mode->label)
+                : QStringLiteral("Waiting for %1…").arg(requestedSender.label));
             stopButton->setEnabled(true);
             return;
         }
@@ -951,7 +990,19 @@ private:
         if (!pendingStream) return;
         if (!discoveryClock.isValid() || discoveryClock.elapsed() >= 500) {
             discoveryClock.start();
-            const auto senders = streamSenders(*pendingStream);
+            auto senders = streamSenders(*pendingStream);
+            if (!requestedSender.id.isEmpty() || !requestedSender.label.isEmpty()) {
+                const auto exact = std::find_if(senders.cbegin(), senders.cend(), [this](const SharedSender &sender) {
+                    return sender.id == requestedSender.id;
+                });
+                if (exact != senders.cend()) {
+                    const auto sender = *exact;
+                    senders = {sender};
+                } else {
+                    senders.removeIf([this](const SharedSender &sender) { return sender.label != requestedSender.label; });
+                    if (senders.size() != 1) senders.clear();
+                }
+            }
             candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&](const StreamCandidate &entry) {
                 return std::none_of(senders.begin(), senders.end(), [&](const SharedSender &sender) {
                     return sender.id == entry.sender.id;
@@ -968,17 +1019,18 @@ private:
         for (auto &entry : candidates) {
             auto frame = entry.receiver->frame();
             if (frame.isNull()) continue;
-            startStream(*pendingStream, entry.sender.label, std::move(entry.receiver), std::move(frame));
+            startStream(*pendingStream, entry.sender, std::move(entry.receiver), std::move(frame));
             return;
         }
     }
 
-    void startStream(StreamMode &mode, QString name, std::unique_ptr<SharedInput> receiver, QImage firstFrame = {})
+    void startStream(StreamMode &mode, SharedSender sender, std::unique_ptr<SharedInput> receiver, QImage firstFrame = {})
     {
         stopSource();
         stopButton->setEnabled(true);
-        mode.name->setText(name);
-        sharedSourceLabel = QStringLiteral("%1 · %2").arg(mode.label, name);
+        activeSender = std::move(sender);
+        mode.name->setText(activeSender.label);
+        sharedSourceLabel = QStringLiteral("%1 · %2").arg(mode.label, activeSender.label);
         status->setText(waitingForSharedSource());
         video.openShared(std::move(receiver), &mode == &sharedMode, std::move(firstFrame));
     }
@@ -986,7 +1038,7 @@ private:
     void publishFrame(const QImage &source, const QRect &area, const QJsonObject &result)
     {
         const auto fps = inferenceRate > 0 ? inferenceRate : frameRate > 0 ? frameRate : 30.0;
-        for (const auto *output : {&sharedOutput, &omtOutput}) {
+        for (const auto *output : {&sharedOutput, &omtOutput, &ndiOutput}) {
             if (!output->sender) continue;
             QImage frame(source.size(), QImage::Format_ARGB32);
             if (frame.isNull()) continue;
@@ -1063,7 +1115,11 @@ private:
 
     void stopSource()
     {
+        if (video.source() == VideoInput::Source::File) moviePosition = video.filePosition();
         video.stop();
+        missingMovie = false;
+        activeSender = {};
+        requestedSender = {};
         if (pendingStream) pendingStream->name->setText("Select a running sender");
         pendingStream = nullptr;
         candidates.clear();
@@ -1092,7 +1148,7 @@ private:
 
     void clearTracking()
     {
-        signalPanel->clearTracking(destinations->text(), send->isChecked());
+        signalPanel->clearTracking();
     }
 
     void showFrame(const QImage &image)
@@ -1113,9 +1169,8 @@ private:
     QSize sourceSize, analysedSize;
     QComboBox *analysisSize, *cameraQuality;
     int analysisEdge = 640;
-    QLineEdit *destinations;
     SignalPanel *signalPanel;
-    QPushButton *send, *previewMirror, *previewLandmarks, *stopButton, *startCameraButton;
+    QPushButton *previewMirror, *previewLandmarks, *stopButton, *startCameraButton;
     QMap<QString, bool> trackingSwitches;
     pxs::core::tree::Tree tree;
     std::unique_ptr<pxs::OscService> service;
@@ -1126,20 +1181,29 @@ private:
     QString configurationPath;
     QSplitter *split;
     VideoPreview *picture;
-    QLabel *status, *hint;
+    QLabel *status, *hint, *fileName;
+    QString moviePath;
+    qint64 moviePosition = 0;
+    bool missingMovie = false;
+    SharedSender activeSender, requestedSender;
     QString sharedSourceLabel;
     QString analysisStatus = QStringLiteral("Starting MediaPipe…");
-    StreamMode sharedMode, omtMode;
+    StreamMode sharedMode, omtMode, ndiMode;
     StreamMode *pendingStream = nullptr;
     std::vector<StreamCandidate> candidates;
     QElapsedTimer discoveryClock, frameRateClock;
     double frameRate = -1;
     int frameCount = 0;
-    Output sharedOutput, omtOutput;
-    std::vector<std::pair<QString, QSpinBox *>> previewFields;
+    Output sharedOutput, omtOutput, ndiOutput;
+    struct PreviewField {
+        QString key;
+        SliderField *field;
+        int *value;
+        int defaultValue;
+    };
+    std::vector<PreviewField> previewFields;
     QComboBox *landmarkHands;
     QCheckBox *landmarkLabels, *landmarkConfidence;
-    QAction *filtersAction;
     VideoInput video;
     MediaPipeClient mediapipe;
     QTimer timer;
