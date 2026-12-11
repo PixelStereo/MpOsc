@@ -1,39 +1,21 @@
 #include "SharedInput.h"
 
-#import <Syphon/SyphonMetalClient.h>
-#import <Syphon/SyphonServerDirectory.h>
+#include <pxs/av/syphon.h>
+
+#import <Metal/Metal.h>
 
 namespace {
-NSDictionary *serverWithId(const QString &id)
-{
-    for (NSDictionary *server in [[SyphonServerDirectory sharedDirectory] servers])
-        if ([server[SyphonServerDescriptionUUIDKey] isEqualToString:id.toNSString()]) return server;
-    return nil;
-}
-
 class SyphonInput final : public SharedInput {
 public:
-    SyphonInput(const QString &sender, id<MTLDevice> device)
-        : senderId(sender), device(device), queue([device newCommandQueue]) {}
-
-    ~SyphonInput() override { [client stop]; }
+    SyphonInput(id<MTLDevice> device, std::unique_ptr<pxs::av::syphon::Client> client)
+        : device(device), queue([device newCommandQueue]), client(std::move(client)) {}
 
     QImage frame() override
     {
         @autoreleasepool {
-            if (client && !client.isValid) {
-                [client stop];
-                client = nil;
-            }
-            if (!client) {
-                NSDictionary *server = serverWithId(senderId);
-                if (!server) return {};
-                client = [[SyphonMetalClient alloc] initWithServerDescription:server
-                    device:device options:nil newFrameHandler:nil];
-            }
-            if (!client.hasNewFrame) return {};
-            id<MTLTexture> texture = [client newFrameImage];
-            if (!texture || !texture.width || !texture.height || texture.width > 8192 || texture.height > 8192)
+            bool isNew = false;
+            id<MTLTexture> texture = (__bridge id<MTLTexture>)client->frame(nullptr, nullptr, &isNew);
+            if (!isNew || !texture || !texture.width || !texture.height || texture.width > 8192 || texture.height > 8192)
                 return {};
             const NSUInteger stride = (texture.width * 4 + 255) & ~NSUInteger(255);
             const NSUInteger bytes = stride * texture.height;
@@ -57,10 +39,9 @@ public:
     }
 
 private:
-    QString senderId;
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    SyphonMetalClient *client = nil;
+    std::unique_ptr<pxs::av::syphon::Client> client;
     id<MTLBuffer> buffer = nil;
 };
 }
@@ -68,17 +49,9 @@ private:
 QList<SharedSender> sharedSenders()
 {
     QList<SharedSender> result;
-    @autoreleasepool {
-        for (NSDictionary *server in [[SyphonServerDirectory sharedDirectory] servers]) {
-            NSString *uuid = server[SyphonServerDescriptionUUIDKey];
-            if (!uuid) continue;
-            NSString *application = server[SyphonServerDescriptionAppNameKey];
-            NSString *name = server[SyphonServerDescriptionNameKey];
-            const QString app = application ? QString::fromNSString(application) : QString();
-            const QString feed = name ? QString::fromNSString(name) : QString();
-            const QString label = app.isEmpty() ? feed : feed.isEmpty() ? app : app + " — " + feed;
-            result.append({QString::fromNSString(uuid), label.isEmpty() ? QStringLiteral("Syphon") : label});
-        }
+    for (const auto &server : pxs::av::syphon::servers()) {
+        const auto name = QString::fromStdString(server.name);
+        result.append({QString::fromStdString(server.id), name.isEmpty() ? QStringLiteral("Syphon") : name});
     }
     return result;
 }
@@ -87,7 +60,9 @@ std::unique_ptr<SharedInput> openSharedSender(const QString &sender)
 {
     @autoreleasepool {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-        if (!device || !serverWithId(sender)) return {};
-        return std::make_unique<SyphonInput>(sender, device);
+        if (!device) return {};
+        auto client = pxs::av::syphon::createClient((__bridge void *)device, sender.toStdString());
+        if (!client) return {};
+        return std::make_unique<SyphonInput>(device, std::move(client));
     }
 }

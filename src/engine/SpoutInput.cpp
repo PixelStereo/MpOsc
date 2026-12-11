@@ -1,8 +1,9 @@
 #include "SharedInput.h"
+#include "SpoutDevice.h"
 
-#include "SpoutDX.h"
-#include <QByteArray>
-#include <wrl/client.h>
+#include <pxs/av/spout.h>
+
+using Microsoft::WRL::ComPtr;
 
 namespace {
 QImage::Format imageFormat(DXGI_FORMAT format)
@@ -31,21 +32,17 @@ QImage::Format imageFormat(DXGI_FORMAT format)
 
 class SpoutInput final : public SharedInput {
 public:
-    explicit SpoutInput(const QString &id) : name(id.toLatin1()) {}
-
-    bool open()
+    SpoutInput(ComPtr<ID3D11Device> device, std::unique_ptr<pxs::av::spout::Receiver> receiver)
+        : device(std::move(device)), receiver(std::move(receiver))
     {
-        if (!receiver.OpenDirectX11()) return false;
-        receiver.SetReceiverName(name.constData());
-        return true;
+        this->device->GetImmediateContext(context.GetAddressOf());
     }
 
     QImage frame() override
     {
-        if (!receiver.ReceiveTexture() || !receiver.IsFrameNew() || name != receiver.GetSenderName())
-            return {};
-        auto *texture = receiver.GetSenderTexture();
-        if (!texture) return {};
+        bool isNew = false;
+        auto *texture = static_cast<ID3D11Texture2D *>(receiver->frame(nullptr, nullptr, &isNew));
+        if (!texture || !isNew) return {};
         D3D11_TEXTURE2D_DESC desc{};
         texture->GetDesc(&desc);
         if (!desc.Width || !desc.Height || desc.Width > 8192 || desc.Height > 8192)
@@ -58,13 +55,12 @@ public:
             desc.MiscFlags = 0;
             desc.Usage = D3D11_USAGE_STAGING;
             desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            if (FAILED(receiver.GetDX11Device()->CreateTexture2D(&desc, nullptr, staging.ReleaseAndGetAddressOf())))
+            if (FAILED(device->CreateTexture2D(&desc, nullptr, staging.ReleaseAndGetAddressOf())))
                 return {};
             width = desc.Width;
             height = desc.Height;
             format = desc.Format;
         }
-        auto *context = receiver.GetDX11Context();
         context->CopyResource(staging.Get(), texture);
         D3D11_MAPPED_SUBRESOURCE pixels{};
         if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &pixels))) return {};
@@ -76,9 +72,10 @@ public:
     }
 
 private:
-    QByteArray name;
-    spoutDX receiver;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    std::unique_ptr<pxs::av::spout::Receiver> receiver;  // released before the device
+    ComPtr<ID3D11Texture2D> staging;
     unsigned width = 0, height = 0;
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
 };
@@ -86,17 +83,20 @@ private:
 
 QList<SharedSender> sharedSenders()
 {
-    spoutDX discovery;
     QList<SharedSender> result;
-    for (const auto &name : discovery.GetSenderList())
-        result.append({QString::fromLatin1(name.data(), qsizetype(name.size())),
-                       QString::fromLocal8Bit(name.data(), qsizetype(name.size()))});
+    // Spout names are bytes in the system's code page
+    for (const auto &sender : pxs::av::spout::senders()) {
+        const auto name = QString::fromLocal8Bit(sender.name.data(), qsizetype(sender.name.size()));
+        result.append({name, name});
+    }
     return result;
 }
 
 std::unique_ptr<SharedInput> openSharedSender(const QString &id)
 {
-    auto receiver = std::make_unique<SpoutInput>(id);
-    if (!receiver->open()) return {};
-    return receiver;
+    auto device = createSpoutDevice();
+    if (!device) return {};
+    auto receiver = pxs::av::spout::createReceiver(device.Get(), id.toLocal8Bit().toStdString());
+    if (!receiver) return {};
+    return std::make_unique<SpoutInput>(std::move(device), std::move(receiver));
 }

@@ -32,7 +32,7 @@ No suit, no sensors, no cloud: tracking runs on your machine.</p>
 Hover anything to read what it does, at the bottom right. With body tracking enabled, select a landmark signal such as **x** under **/body → /left → /wrist** to highlight the joint in the preview when it is visible. Its OSC address is `/body/left/wrist/x`. Left and right refer to the tracked person. **Draw** controls whether a landmark with a coordinate signal appears in the preview and video outputs. All axes of a landmark share the same checkbox state, which is saved in the configuration. Signal entries are saved when they are sent, pinned, or have a filter chain. Draw saves only landmarks hidden from the default overlay.
 
 
-NDI input and output use the [NDI Runtime](https://ndi.video/tools/). Install it separately, or point `NDI_RUNTIME_DIR_V6` to the directory containing the runtime library.
+NDI input and output use the NDI runtime, which `build.sh` and the packages put in the application. `build.sh` downloads it from the NDI SDK, which accepts the [NDI SDK License Agreement](https://ndi.video/sdk/); `MPOSC_NDI=0 ./build.sh` builds without it. A build made with CMake alone uses an installed [NDI Runtime](https://ndi.video/tools/), or the one in `NDI_RUNTIME_DIR_V6`.
 
 ## Filter any signal
 
