@@ -52,6 +52,19 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release --parallel 4
           ctest --test-dir build -C Release --output-on-failure
+      - name: Show the interface test log
+        if: failure()
+        shell: bash
+        run: cat build/ui-test.txt || true
+      - name: Run the interface test again, with its exit code
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_FORCE_STDERR_LOGGING = '1'
+          & build/Release/mposc_ui_test.exe -v2
+          'Exit code: 0x{0:X8}' -f $LASTEXITCODE
+          exit 0
       - name: Package and test macOS
         if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && runner.os == 'macOS'
         shell: bash
