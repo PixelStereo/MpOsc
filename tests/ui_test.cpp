@@ -6,6 +6,7 @@
 #include "SignalFilters.h"
 #include "SignalPanel.h"
 #include <pxs/devicemanager/Manager.h>
+#include <pxs/core/tree/oscquery_server.h>
 #include <pxs/devicemanager/Pages.h>
 #include "Theme.h"
 #include "VideoPreview.h"
@@ -378,6 +379,63 @@ private slots:
         QCOMPARE(image.pixelColor(50, 25), QColor("#ffe087"));
         QCOMPARE(image.pixelColor(25, 50), QColor(Qt::black));
         QCOMPARE(image.pixelColor(75, 50), QColor("#e4edf6"));
+    }
+
+    void oscQueryControlsShareTheSignalPanelState()
+    {
+        using pxs::core::Value;
+        using namespace pxs::core::tree;
+        Tree tree;
+        SignalPanel panel;
+        panel.setSignalControlChanged([&](const QString &address) { tree.changed(address.toStdString()); });
+        panel.setSignalKnown([&](const QString &address) {
+            tree.addSignal(address.toStdString(), "f");
+            panel.addOscSignalControls(tree, address);
+        });
+        const QJsonArray points{QJsonArray(), QJsonArray{0.25, 0.50, 0}};
+        panel.update(QJsonObject{{"face", QJsonArray{QJsonObject{{"points", points}}}}});
+
+        const auto describe = [&](const char *path) {
+            return QJsonDocument::fromJson(QByteArray::fromStdString(answerRequest(tree, {}, "GET", path).body)).object();
+        };
+        constexpr auto send = "/face/position/x/send";
+        constexpr auto pin = "/face/position/x/pin";
+        constexpr auto draw = "/face/position/draw";
+        for (const auto *path : {send, pin, draw}) {
+            const auto info = describe(path);
+            QCOMPARE(info.value("TYPE").toString(), QStringLiteral("T"));
+            QCOMPARE(info.value("ACCESS").toInt(), 3);
+            QVERIFY(info.value("VALUE").toArray().at(0).isBool());
+        }
+        QCOMPARE(tree.find("/face/position/x")->kind(), Kind::Signal);
+        QVERIFY(!tree.find("/face/position/x/draw"));
+
+        QCOMPARE(tree.apply(pin, {Value(true)}), 1);
+        QCOMPARE(tree.apply(draw, {Value(false)}), 1);
+        QCOMPARE(tree.apply(send, {Value(true)}), 1);
+        QVERIFY(describe(pin).value("VALUE").toArray().at(0).toBool());
+        QVERIFY(!describe(draw).value("VALUE").toArray().at(0).toBool());
+        QVERIFY(describe(send).value("VALUE").toArray().at(0).toBool());
+
+        QCheckBox *drawY = nullptr, *sendX = nullptr;
+        for (auto *table : panel.findChildren<QTreeWidget *>()) {
+            for (QTreeWidgetItemIterator it(table); *it; ++it) {
+                const auto address = (*it)->data(0, Qt::UserRole).toString();
+                if (address == "/face/position/x") {
+                    QVERIFY(!(*it)->parent()); // pinned table
+                    sendX = table->itemWidget(*it, 2)->findChild<QCheckBox *>();
+                }
+                if (address == "/face/position/y") drawY = table->itemWidget(*it, 3)->findChild<QCheckBox *>();
+            }
+        }
+        QVERIFY(drawY && sendX);
+        QVERIFY(!drawY->isChecked());
+        QVERIFY(sendX->isChecked());
+        drawY->setChecked(true);
+        sendX->setChecked(false);
+        QVERIFY(describe(draw).value("VALUE").toArray().at(0).toBool());
+        QVERIFY(!describe(send).value("VALUE").toArray().at(0).toBool());
+        QVERIFY(QSettings().value("signals/face/position/x/pinned").toBool());
     }
 
     void bodyTrackingRendersHeadPointsWithoutFaceTracking()

@@ -22,6 +22,9 @@ class FamilyItem;
 class QCheckBox;
 class QToolButton;
 class QStackedWidget;
+namespace pxs::core::tree {
+class Tree;
+}
 namespace pxs::devices {
 class DeviceManagerWindow;
 }
@@ -53,6 +56,8 @@ public:
     QString update(const QJsonObject &frame);
     // Told of every signal the panel knows, once its row exists (what the OSCQuery namespace lists)
     void setSignalKnown(std::function<void(const QString &address)> callback);
+    void addOscSignalControls(pxs::core::tree::Tree &tree, const QString &address);
+    void setSignalControlChanged(std::function<void(const QString &)> callback) { signalControlChanged = std::move(callback); }
     // Told each value a live signal takes (after its filters, a bool, an int or a double as the signal is), whether or not it is sent:
     // what listens to the namespace follows it
     void setSignalFired(std::function<void(const QString &address, const QVariant &value)> callback) { signalFired = std::move(callback); }
@@ -77,7 +82,7 @@ private:
         QCheckBox *draw = nullptr;
         QString landmark;
         SignalFilter filter;
-        bool pinned = false, initialized = false;
+        bool pinned = false, sending = false, initialized = false;
         QSet<quint64> sentTo;
         int level = 0;
         QString raw = QStringLiteral("—"), shown = QStringLiteral("—");
@@ -94,6 +99,11 @@ private:
     void setChain(const QString &address, FilterChain chain, bool save);
     void showBadge(Row &row);
     void updateLandmarkDrawing();
+    bool signalSending(const QString &address) const;
+    bool signalPinned(const QString &address) const;
+    void setSignalSending(const QString &address, bool enabled);
+    void setSignalPinned(const QString &address, bool enabled);
+    void setLandmarkDrawn(const QString &point, bool enabled);
     void familyMenu(const QString &family, const QPoint &globalPosition);
 
     void buildDeviceManager();
@@ -118,6 +128,7 @@ private:
     bool restoringDevices = false;
     QElapsedTimer clock;
     std::function<void(const QString &)> signalKnown;
+    std::function<void(const QString &)> signalControlChanged;
     std::function<void(const QString &, const QVariant &)> signalFired;
     std::function<void(std::optional<LandmarkRef>)> landmarkSelected;
     std::function<void(const QSet<QString> &)> landmarkDrawingChanged;

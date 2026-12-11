@@ -49,6 +49,8 @@ MpOsc is an OSCQuery device like every other Pixel Stereo application: it announ
 | `/preview/mirror`, `/preview/landmarks` | the preview |
 | `/video/stop`, `/video/camera/start` | the source |
 | `/face/…`, `/hands/…`, `/body/…` | every signal MpOsc sends, listed so you know what to map |
+| `/body/left/wrist/x/send`, `/body/left/wrist/x/pin` | writable switches per signal |
+| `/body/left/wrist/draw`, `/face/position/draw` | writable switch shared by the coordinate axes of a landmark |
 
 Writing a control address does exactly what a click does. Presence and gesture addresses show their current read-only state.
 

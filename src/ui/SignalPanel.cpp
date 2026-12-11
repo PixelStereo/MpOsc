@@ -1,6 +1,8 @@
 #include "SignalPanel.h"
 
 #include <pxs/Convert.h>
+#include <pxs/core/tree/parameter.h>
+#include <pxs/core/tree/tree.h>
 #include "SignalMeter.h"
 #include <pxs/DeviceManagerWindow.h>
 #include <pxs/devicemanager/Context.h>
@@ -195,6 +197,15 @@ void SignalPanel::clearTracking()
 
 void SignalPanel::clear()
 {
+    QStringList changed;
+    if (signalControlChanged) {
+        const QSettings settings;
+        for (auto i = rows.cbegin(); i != rows.cend(); ++i) {
+            const auto key = settingsKey(i.key());
+            if (i->sending != settings.value(key + "/send").toBool()) changed << i.key() + "/send";
+            if (i->pinned != settings.value(key + "/pinned").toBool()) changed << i.key() + "/pin";
+        }
+    }
     rows.clear();
     families.clear();
     selected.clear();
@@ -202,6 +213,7 @@ void SignalPanel::clear()
     pinnedTable->clear();
     select({});
     resizePinnedTable();
+    for (const auto &path : changed) signalControlChanged(path);
 }
 
 void SignalPanel::restoreRows(const QSettings &settings)
@@ -296,6 +308,82 @@ void SignalPanel::setSignalKnown(std::function<void(const QString &)> callback)
         for (auto i = rows.cbegin(); i != rows.cend(); ++i) signalKnown(i.key());
 }
 
+void SignalPanel::addOscSignalControls(pxs::core::tree::Tree &tree, const QString &address)
+{
+    using pxs::core::Value;
+    using pxs::core::tree::Parameter;
+
+    const auto bind = [&tree](const QString &address, const char *label, bool initial,
+                              std::function<bool()> read, std::function<void(bool)> write) {
+        const auto path = pxs::convert::toUtf8(address);
+        const auto *existing = tree.find(path);
+        if (existing && existing->hasValue()) return;
+        auto parameter = std::make_unique<Parameter>(path, label, Parameter::Type::Bool);
+        parameter->byDefault(Value(initial)).bind([read = std::move(read)] { return Value(read()); },
+            [write = std::move(write)](const Value &value) { write(value.truthy()); });
+        tree.add(path, std::move(parameter));
+    };
+    bind(address + "/send", "Send signal", false, [this, address] { return signalSending(address); },
+         [this, address](bool enabled) { setSignalSending(address, enabled); });
+    bind(address + "/pin", "Pin signal", false, [this, address] { return signalPinned(address); },
+         [this, address](bool enabled) { setSignalPinned(address, enabled); });
+    if (const auto landmark = landmarkForSignal(address)) {
+        const auto point = landmarkPath(*landmark);
+        bind(point + "/draw", "Draw landmark", true, [this, point] { return !hiddenLandmarks.contains(point); },
+             [this, point](bool enabled) { setLandmarkDrawn(point, enabled); });
+    }
+}
+
+bool SignalPanel::signalSending(const QString &address) const
+{
+    const auto row = rows.constFind(address);
+    return row == rows.cend() ? QSettings().value(settingsKey(address) + "/send").toBool() : row->sending;
+}
+
+bool SignalPanel::signalPinned(const QString &address) const
+{
+    const auto row = rows.constFind(address);
+    return row == rows.cend() ? QSettings().value(settingsKey(address) + "/pinned").toBool() : row->pinned;
+}
+
+void SignalPanel::setSignalSending(const QString &address, bool enabled)
+{
+    if (signalSending(address) == enabled) return;
+    QSettings().setValue(settingsKey(address) + "/send", enabled);
+    auto row = rows.find(address);
+    if (row != rows.end()) {
+        row->sending = enabled;
+        const QSignalBlocker block(row->send);
+        row->send->setChecked(enabled);
+        row->meter->setEnabled(enabled);
+        if (!enabled && !row->sentTo.isEmpty()) sendOsc(address, row.value(), 0, false);
+    }
+    if (signalControlChanged) signalControlChanged(address + "/send");
+}
+
+void SignalPanel::setSignalPinned(const QString &address, bool enabled)
+{
+    if (signalPinned(address) == enabled) return;
+    QSettings().setValue(settingsKey(address) + "/pinned", enabled);
+    moveSignal(address, enabled);
+    if (signalControlChanged) signalControlChanged(address + "/pin");
+}
+
+void SignalPanel::setLandmarkDrawn(const QString &point, bool enabled)
+{
+    if (enabled == !hiddenLandmarks.contains(point)) return;
+    QSettings settings;
+    if (enabled) {
+        hiddenLandmarks.remove(point);
+        settings.remove("draw" + point);
+    } else {
+        hiddenLandmarks.insert(point);
+        settings.setValue("draw" + point, false);
+    }
+    updateLandmarkDrawing();
+    if (signalControlChanged) signalControlChanged(point + "/draw");
+}
+
 void SignalPanel::setLandmarkDrawingChanged(std::function<void(const QSet<QString> &)> callback)
 {
     landmarkDrawingChanged = std::move(callback);
@@ -304,6 +392,7 @@ void SignalPanel::setLandmarkDrawingChanged(std::function<void(const QSet<QStrin
 
 void SignalPanel::restoreLandmarkDrawing(const QSettings &settings)
 {
+    const auto previous = hiddenLandmarks;
     hiddenLandmarks.clear();
     for (const auto &key : settings.allKeys()) {
         if (!key.startsWith("draw/") || settings.value(key).toBool()) continue;
@@ -311,6 +400,9 @@ void SignalPanel::restoreLandmarkDrawing(const QSettings &settings)
         if (landmarkForSignal(path + "/x")) hiddenLandmarks.insert(path);
     }
     updateLandmarkDrawing();
+    if (signalControlChanged)
+        for (const auto &point : (previous - hiddenLandmarks) | (hiddenLandmarks - previous))
+            signalControlChanged(point + "/draw");
 }
 
 void SignalPanel::updateLandmarkDrawing()
@@ -334,7 +426,6 @@ void SignalPanel::showBadge(Row &row)
 // The row of a signal, in the pinned table or under its family
 void SignalPanel::buildItem(const QString &address, Row &row)
 {
-    const auto key = settingsKey(address);
     auto *view = row.pinned ? pinnedTable : table;
     auto *item = row.pinned ? new SignalItem(pinnedTable, address) : new SignalItem(familyItem(address.left(address.lastIndexOf('/'))), address);
     row.item = item;
@@ -347,9 +438,8 @@ void SignalPanel::buildItem(const QString &address, Row &row)
     pin->setChecked(row.pinned);
     pin->setToolTip(row.pinned ? "Unpin signal" : "Pin signal");
     pin->setAccessibleName(pin->toolTip());
-    connect(pin, &QToolButton::toggled, this, [this, address, key](bool enabled) {
-        QSettings().setValue(key + "/pinned", enabled);
-        moveSignal(address, enabled);
+    connect(pin, &QToolButton::toggled, this, [this, address](bool enabled) {
+        setSignalPinned(address, enabled);
     }, Qt::QueuedConnection);
     const auto landmarkLabel = bodyLandmarkLabel(address);
     const auto shown = row.pinned ? address.toLower() : address.section('/', -1).toLower();
@@ -378,7 +468,7 @@ void SignalPanel::buildItem(const QString &address, Row &row)
 
     auto *send = new QCheckBox;
     send->setAccessibleName("Send " + address);
-    send->setChecked(QSettings().value(key + "/send", false).toBool());
+    send->setChecked(row.sending);
     auto *sendCell = new QWidget;
     auto *sendLayout = new QHBoxLayout(sendCell);
     sendLayout->setContentsMargins(0, 0, 0, 0);
@@ -387,11 +477,8 @@ void SignalPanel::buildItem(const QString &address, Row &row)
     row.send = send;
     send->setToolTip(QStringLiteral("Send this signal to all OSC outputs configured in Devices."));
     meter->setEnabled(send->isChecked());
-    connect(send, &QCheckBox::toggled, this, [this, address, key](bool enabled) {
-        auto &r = rows[address];
-        if (!enabled && !r.sentTo.isEmpty()) sendOsc(address, r, 0, false);
-        r.meter->setEnabled(enabled);
-        QSettings().setValue(key + "/send", enabled);
+    connect(send, &QCheckBox::toggled, this, [this, address](bool enabled) {
+        setSignalSending(address, enabled);
     });
     if (!row.landmark.isEmpty()) {
         auto *draw = new QCheckBox;
@@ -406,15 +493,7 @@ void SignalPanel::buildItem(const QString &address, Row &row)
         view->setItemWidget(item, 3, cell);
         row.draw = draw;
         connect(draw, &QCheckBox::toggled, this, [this, point](bool enabled) {
-            QSettings settings;
-            if (enabled) {
-                hiddenLandmarks.remove(point);
-                settings.remove("draw" + point);
-            } else {
-                hiddenLandmarks.insert(point);
-                settings.setValue("draw" + point, false);
-            }
-            updateLandmarkDrawing();
+            setLandmarkDrawn(point, enabled);
         });
     }
     showBadge(row);
@@ -427,7 +506,8 @@ SignalPanel::Row SignalPanel::makeRow(const QString &address, const QSettings &s
     const auto key = settingsKey(address);
     Row row;
     if (const auto landmark = landmarkForSignal(address)) row.landmark = landmarkPath(*landmark);
-    row.pinned = settings.value(key + "/pinned", false).toBool();
+    row.pinned = settings.value(key + "/pinned").toBool();
+    row.sending = settings.value(key + "/send").toBool();
     row.filter.setChain(chainFromText(settings.value(key + "/filters").toString()));
     buildItem(address, row);
     return row;
@@ -657,7 +737,7 @@ QString SignalPanel::update(const QJsonObject &frame)
             editor->setTrace(available, available ? values.value(address) : 0.0, i->filter.afterEach());
         if (signalFired && (available || (lost && type == SignalType::Bool)))
             signalFired(address, signalValue(type, output));
-        const bool sendValue = available && i->send->isChecked();
+        const bool sendValue = available && i->sending;
         activeOscSignals |= sendValue;
         if (!sendValue && i->sentTo.isEmpty()) continue;
         const auto [sent, failed] = sendOsc(address, i.value(), sendValue ? output : 0, sendValue);

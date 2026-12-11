@@ -469,6 +469,7 @@ public:
         signalPanel->setFilter(settings.value("window/search").toString());
         // The signals are listed in the namespace (what MpOsc sends, to the destinations it has itself) before the rows
         // saved in the settings are made
+        signalPanel->setSignalControlChanged([this](const QString &address) { tree.changed(pxs::convert::toUtf8(address)); });
         signalPanel->setSignalKnown([this](const QString &address) {
             const std::string path = pxs::convert::toUtf8(address);
             if (tree.find(path)) return;
@@ -482,6 +483,7 @@ public:
             } else {
                 tree.addSignal(path, pxs::convert::toUtf8(signalTypeTag(type)), "A tracking signal MpOsc sends to its destinations");
             }
+            signalPanel->addOscSignalControls(tree, address);
         });
         signalPanel->setSignalFired([this](const QString &address, const QVariant &value) {
             const auto path = pxs::convert::toUtf8(address);
@@ -547,6 +549,7 @@ public:
         stopSource();
         mediapipe.shutdown();
         service.reset();
+        signalPanel->setSignalControlChanged({});
         signalPanel->setLandmarkSelected({});
         signalPanel->setLandmarkDrawingChanged({});
         // Bound widgets unregister their observers when destroyed, while the tree is still alive.
