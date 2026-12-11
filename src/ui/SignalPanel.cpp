@@ -13,6 +13,7 @@
 #include "Signals.h"
 
 #include <QCheckBox>
+#include <QSignalBlocker>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -23,6 +24,7 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -67,6 +69,11 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     signalActions->addWidget(enableAll);
     signalActions->addWidget(disableAll);
     auto *manageDevices = new QPushButton(QStringLiteral("Devices…"));
+    filtersButton = new QToolButton;
+    filtersButton->setText(QStringLiteral("Filters"));
+    filtersButton->setCheckable(true);
+    filtersButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    signalActions->addWidget(filtersButton);
     signalActions->addWidget(manageDevices);
     connect(manageDevices, &QPushButton::clicked, this, &SignalPanel::showDevices);
     controls->addLayout(signalActions);
@@ -102,8 +109,11 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
         view->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(view, &QTreeWidget::itemSelectionChanged, this, [this, view] {
             const auto items = view->selectedItems();
-            if (items.isEmpty()) return;
             auto *other = view == table ? pinnedTable : table;
+            if (items.isEmpty()) {
+                if (other->selectedItems().isEmpty()) select({});
+                return;
+            }
             other->clearSelection();
             select(items.first()->data(0, Qt::UserRole).toString());
         });
@@ -115,7 +125,7 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
             if (!item) return;
             const auto address = item->data(0, Qt::UserRole).toString();
             const auto position = view->viewport()->mapToGlobal(point);
-            if (!item->parent() && item->childCount() > 0 && view == table)
+            if (item->childCount() > 0 && view == table)
                 familyMenu(address, position);
         });
         return view;
@@ -130,23 +140,35 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     tables->addWidget(table, 1);
     using pxs::filterview::FilterEditor;
     pxs::filterview::setMenuWatcher([](QMenu *menu) { HoverHints::watch(menu); });
+    filterPane = new QStackedWidget;
+    filterPane->setMinimumWidth(250);
+    filterPane->hide(); // opened with Ctrl+M
+    auto *emptyFilters = new QLabel(QStringLiteral("Select a signal to edit its filters"));
+    emptyFilters->setObjectName("emptySignalFilters");
+    emptyFilters->setAlignment(Qt::AlignCenter);
+    emptyFilters->setForegroundRole(QPalette::PlaceholderText);
+    emptyFilters->setWordWrap(true);
+    emptyFilters->setMargin(20);
+    filterPane->addWidget(emptyFilters);
     editor = new FilterEditor;
-    editor->setMinimumWidth(250);
-    editor->hide(); // opened with Ctrl+M
+    filterPane->addWidget(editor);
+    connect(filtersButton, &QToolButton::toggled, this, &SignalPanel::setFiltersShown);
     auto *split = new QSplitter(Qt::Horizontal);
     split->setChildrenCollapsible(false);
     split->addWidget(left);
-    split->addWidget(editor);
+    split->addWidget(filterPane);
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 2);
     controls->addWidget(split, 1);
     connect(editor, &FilterEditor::chainChanged, this, [this](const FilterChain &chain, bool final) {
         if (!selected.isEmpty()) setChain(selected, chain, final);
     });
-    connect(table, &QTreeWidget::itemExpanded, this, [](QTreeWidgetItem *item) {
+    connect(table, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *item) {
+        if (!query.isEmpty()) return;
         QSettings().setValue("window/collapsed" + item->data(0, Qt::UserRole).toString(), false);
     });
-    connect(table, &QTreeWidget::itemCollapsed, this, [](QTreeWidgetItem *item) {
+    connect(table, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *item) {
+        if (!query.isEmpty()) return;
         QSettings().setValue("window/collapsed" + item->data(0, Qt::UserRole).toString(), true);
     });
     clock.start();
@@ -204,7 +226,7 @@ void SignalPanel::clear()
     selected.clear();
     table->clear();
     pinnedTable->clear();
-    editor->clearSignal();
+    select({});
     resizePinnedTable();
 }
 
@@ -235,24 +257,34 @@ void SignalPanel::resizePinnedTable()
 
 void SignalPanel::applyQuery()
 {
-    for (auto i = rows.begin(); i != rows.end(); ++i)
-        if (i->item) i->item->setHidden(!i.key().contains(query, Qt::CaseInsensitive) &&
-                                             !bodyLandmarkLabel(i.key()).contains(query, Qt::CaseInsensitive));
-    for (auto *family : families) {
-        bool any = false;
-        for (int c = 0; c < family->childCount(); ++c) any = any || !family->child(c)->isHidden();
-        family->setHidden(!any);
-        if (any && !query.isEmpty()) family->setExpanded(true);
+    const QSignalBlocker block(table);
+    const QSettings settings;
+    for (auto *family : families) family->setHidden(true);
+    for (auto i = rows.begin(); i != rows.end(); ++i) {
+        const auto address = i.key();
+        const bool matches = address.contains(query, Qt::CaseInsensitive) ||
+                             bodyLandmarkLabel(address).contains(query, Qt::CaseInsensitive);
+        i->item->setHidden(!matches);
+        if (!matches) continue;
+        for (auto *family = i->item->parent(); family && family->isHidden(); family = family->parent())
+            family->setHidden(false);
+    }
+    for (auto i = families.cbegin(); i != families.cend(); ++i) {
+        if (i.value()->isHidden()) continue;
+        const auto &path = i.key();
+        i.value()->setExpanded(!query.isEmpty() || !settings.value("window/collapsed" + path, path.count('/') > 2).toBool());
     }
 }
 
 FamilyItem *SignalPanel::familyItem(const QString &family)
 {
     if (auto *item = families.value(family)) return item;
-    auto *item = new FamilyItem(table, family);
+    const auto slash = family.lastIndexOf('/');
+    auto *item = slash == 0 ? new FamilyItem(table, family)
+                            : new FamilyItem(familyItem(family.left(slash)), family);
     families.insert(family, item);
-    item->setText(0, family + "/*");
-    item->setExpanded(!QSettings().value("window/collapsed" + family, false).toBool());
+    item->setText(0, family.mid(slash).toLower());
+    item->setToolTip(0, family);
     return item;
 }
 
@@ -262,9 +294,11 @@ void SignalPanel::removeItem(Row &row)
     auto *family = row.item->parent();
     delete row.item;
     row.item = nullptr;
-    if (family && family->childCount() == 0) {
+    while (family && family->childCount() == 0) {
+        auto *parent = family->parent();
         families.remove(family->data(0, Qt::UserRole).toString());
         delete family;
+        family = parent;
     }
 }
 
@@ -272,10 +306,11 @@ void SignalPanel::moveSignal(const QString &address, bool pinned)
 {
     auto row = rows.find(address);
     if (row == rows.end() || row->pinned == pinned) return;
+    const bool wasSelected = selected == address;
     removeItem(*row);
     row->pinned = pinned;
     buildItem(address, *row);
-    if (selected == address) (pinned ? pinnedTable : table)->setCurrentItem(row->item);
+    if (wasSelected) (pinned ? pinnedTable : table)->setCurrentItem(row->item);
     applyQuery();
     resizePinnedTable();
 }
@@ -300,7 +335,7 @@ void SignalPanel::buildItem(const QString &address, Row &row)
 {
     const auto key = settingsKey(address);
     auto *view = row.pinned ? pinnedTable : table;
-    auto *item = row.pinned ? new SignalItem(pinnedTable, address) : new SignalItem(familyItem(signalFamily(address)), address);
+    auto *item = row.pinned ? new SignalItem(pinnedTable, address) : new SignalItem(familyItem(address.left(address.lastIndexOf('/'))), address);
     row.item = item;
 
     auto *nameCell = new QWidget;
@@ -316,9 +351,9 @@ void SignalPanel::buildItem(const QString &address, Row &row)
         moveSignal(address, enabled);
     }, Qt::QueuedConnection);
     const auto landmarkLabel = bodyLandmarkLabel(address);
-    auto *name = new QLabel(landmarkLabel.isEmpty()
-        ? (row.pinned ? address : address.mid(signalFamily(address).size() + 1)) : landmarkLabel);
-    if (!landmarkLabel.isEmpty()) item->setData(0, Qt::AccessibleTextRole, landmarkLabel);
+    const auto shown = row.pinned ? address.toLower() : address.section('/', -1).toLower();
+    auto *name = new QLabel(shown);
+    item->setData(0, Qt::AccessibleTextRole, landmarkLabel.isEmpty() ? shown : landmarkLabel);
     name->setToolTip(address);
     name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     name->setAttribute(Qt::WA_TransparentForMouseEvents); // a click on the name selects the row
@@ -376,11 +411,18 @@ SignalPanel::Row SignalPanel::makeRow(const QString &address, const QSettings &s
 
 void SignalPanel::select(const QString &address)
 {
-    selected = address;
     for (auto &row : rows) row.filter.setTraced(false);
     const auto row = rows.find(address);
-    if (row != rows.end()) row->filter.setTraced(editor->isVisible()); // only the one looked at is traced
-    editor->setSignal(filterSignal(address), chainOf(address));
+    if (row == rows.end()) {
+        selected.clear();
+        filterPane->setCurrentIndex(0);
+        editor->clearSignal();
+        return;
+    }
+    selected = address;
+    editor->setSignal(filterSignal(address), row->filter.chain());
+    filterPane->setCurrentWidget(editor);
+    row->filter.setTraced(filtersShown());
 }
 
 void SignalPanel::setChainOf(const QString &address, FilterChain chain)
@@ -391,12 +433,15 @@ void SignalPanel::setChainOf(const QString &address, FilterChain chain)
 
 void SignalPanel::setFiltersShown(bool shown)
 {
-    editor->setVisible(shown);
+    filtersButton->setChecked(shown);
+    filterPane->setVisible(shown);
     const auto row = rows.find(selected);
     if (row != rows.end()) row->filter.setTraced(shown);
 }
 
-bool SignalPanel::filtersShown() const { return !editor->isHidden(); }
+void SignalPanel::setFiltersAction(QAction *action) { filtersButton->setDefaultAction(action); }
+
+bool SignalPanel::filtersShown() const { return !filterPane->isHidden(); }
 
 void SignalPanel::setChain(const QString &address, FilterChain chain, bool save)
 {
@@ -416,7 +461,7 @@ void SignalPanel::familyMenu(const QString &family, const QPoint &globalPosition
 {
     QStringList members;
     for (auto i = rows.cbegin(); i != rows.cend(); ++i)
-        if (signalFamily(i.key()) == family) members << i.key();
+        if (i.key().startsWith(family + '/')) members << i.key();
     if (members.isEmpty()) return;
     const auto each = [this, members](const std::function<FilterChain(const QString &, FilterChain)> &change) {
         for (const auto &address : members) {

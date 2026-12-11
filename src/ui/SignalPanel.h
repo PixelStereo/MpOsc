@@ -19,6 +19,8 @@
 
 class FamilyItem;
 class QCheckBox;
+class QToolButton;
+class QStackedWidget;
 namespace pxs::devices {
 class DeviceManagerWindow;
 }
@@ -58,6 +60,7 @@ public:
     FilterChain chainOf(const QString &address) const;
     // The detail of a signal: its chain of filters, with the signal before and after each filter. Hidden until asked (Ctrl+M)
     void setFiltersShown(bool shown);
+    void setFiltersAction(QAction *action);
     bool filtersShown() const;
     void selectSignal(const QString &address) { select(address); }
     // Gives a signal a chain of filters (saved), whoever makes it
@@ -102,7 +105,9 @@ private:
     std::unique_ptr<pxs::devicemanager::Context> deviceContext;
     pxs::devices::DeviceManagerWindow *deviceWindow = nullptr;
     QLineEdit *search;
+    QToolButton *filtersButton;
     QTreeWidget *table, *pinnedTable;
+    QStackedWidget *filterPane;
     pxs::filterview::FilterEditor *editor;
     QMap<QString, Row> rows;
     QMap<QString, FamilyItem *> families;

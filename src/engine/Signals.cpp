@@ -64,9 +64,8 @@ int bodyLandmarkIndex(const QString &address)
 QString bodyLandmarkLabel(const QString &address)
 {
     if (bodyLandmarkIndex(address) < 0) return {};
-    QString label = bodyLandmarkName(address).toString().replace('/', ' ');
-    label[0] = label[0].toUpper();
-    return label + QStringLiteral(" · ") + address.back().toUpper();
+    const auto label = bodyLandmarkName(address).toString().replace('/', ' ');
+    return label + QStringLiteral(" · ") + address.back();
 }
 
 QMap<QString, double> signalsFor(const QJsonObject &frame)
@@ -132,11 +131,4 @@ SignalType signalType(const QString &address)
 QString signalTypeTag(SignalType type)
 {
     return type == SignalType::Bool ? QStringLiteral("T") : type == SignalType::Int ? QStringLiteral("i") : QStringLiteral("f");
-}
-
-QString signalFamily(const QString &address)
-{
-    for (const auto *family : {"/face", "/hands/left", "/hands/right", "/body"})
-        if (address.startsWith(QString::fromLatin1(family) + '/')) return QString::fromLatin1(family);
-    return QStringLiteral("/hands");
 }

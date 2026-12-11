@@ -97,7 +97,7 @@ pxs::filterview::Signal filterSignal(const QString &address)
     pxs::filterview::Signal signal;
     const auto type = signalType(address);
     const bool angle = isAngle(address);
-    signal.title = address;
+    signal.title = address.toLower();
     switch (type) {
     case SignalType::Bool: signal.tooltip = QStringLiteral("Switch · sent as T / F"); break;
     case SignalType::Int: signal.tooltip = QStringLiteral("Integer · sent as i"); break;

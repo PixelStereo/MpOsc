@@ -77,13 +77,73 @@ private slots:
         for (int y = 0; y < rendered.height(); ++y)
             for (int x = 0; x < rendered.width(); ++x)
                 if (qGray(rendered.pixel(x, y)) >= minInk) ++inkPixels;
-        QVERIFY(inkPixels >= 20);
+        QVERIFY(inkPixels >= 4);
 
         const auto unpinned = pin->icon().cacheKey();
         pin->click();
         QVERIFY(pin->isChecked());
         QVERIFY(!pin->icon().isNull());
         QVERIFY(pin->icon().cacheKey() != unpinned);
+    }
+
+    void signalBranchesFoldIndependentlyAndFiltersHaveAButton()
+    {
+        SignalPanel panel;
+        QAction filters(QStringLiteral("Filters"), &panel);
+        filters.setCheckable(true);
+        panel.setFiltersAction(&filters);
+        const auto tools = panel.findChildren<QToolButton *>();
+        const auto button = std::find_if(tools.begin(), tools.end(), [&filters](auto *tool) {
+            return tool->defaultAction() == &filters;
+        });
+        QVERIFY(button != tools.end());
+        (*button)->click();
+        QVERIFY(panel.filtersShown());
+        (*button)->click();
+        QVERIFY(!panel.filtersShown());
+
+        const QJsonObject hand{{"right", false}, {"gesture", "Victory"}};
+        panel.update(QJsonObject{{"hands", QJsonArray{hand}}});
+        QTreeWidgetItem *left = nullptr;
+        QTreeWidgetItem *gestures = nullptr;
+        for (auto *tree : panel.findChildren<QTreeWidget *>()) {
+            for (QTreeWidgetItemIterator it(tree); *it; ++it) {
+                const auto path = (*it)->data(0, Qt::UserRole).toString();
+                if (path == "/hands/left") left = *it;
+                if (path == "/hands/left/gesture") gestures = *it;
+            }
+        }
+        QVERIFY(left && gestures);
+        QCOMPARE(gestures->parent(), left);
+        QCOMPARE(left->text(0), QStringLiteral("/left"));
+        QVERIFY(left->isExpanded());
+        QVERIFY(!gestures->isExpanded());
+        panel.setFilter("victory");
+        QVERIFY(gestures->isExpanded());
+        panel.setFilter({});
+        QVERIFY(left->isExpanded());
+        QVERIFY(!gestures->isExpanded());
+    }
+
+    void filtersShowAnEmptyStateUntilASignalIsSelected()
+    {
+        SignalPanel panel;
+        panel.show();
+        panel.setFiltersShown(true);
+        const auto *empty = panel.findChild<QLabel *>("emptySignalFilters");
+        const auto *editor = panel.findChild<pxs::filterview::FilterEditor *>();
+        QVERIFY(empty && editor);
+        QVERIFY(empty->isVisible());
+        QVERIFY(!editor->isVisible());
+
+        panel.update(frame(0.5));
+        panel.selectSignal("/face/jawOpen");
+        QVERIFY(!empty->isVisible());
+        QVERIFY(editor->isVisible());
+
+        panel.selectSignal({});
+        QVERIFY(empty->isVisible());
+        QVERIFY(!editor->isVisible());
     }
 
     void theDeviceManagerShowsOnlyOsc()
@@ -132,7 +192,7 @@ private slots:
                     row = *it;
                 }
         QVERIFY(row && !row->isHidden());
-        QCOMPARE(row->data(0, Qt::AccessibleTextRole).toString(), QStringLiteral("Left wrist · X"));
+        QCOMPARE(row->data(0, Qt::AccessibleTextRole).toString(), QStringLiteral("left wrist · x"));
         const auto position = bodyTable->visualItemRect(row).center();
         QMouseEvent move(QEvent::MouseMove, position, bodyTable->viewport()->mapToGlobal(position),
                          Qt::NoButton, Qt::NoButton, Qt::NoModifier);

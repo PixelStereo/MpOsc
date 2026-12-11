@@ -333,6 +333,7 @@ public:
         picture->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
         split->addWidget(previewPanel);
         signalPanel = new SignalPanel(nullptr, QStringLiteral(MPOSC_APP_NAME));
+        signalPanel->setFiltersAction(filtersAction);
         split->addWidget(signalPanel);
         filtersAction->setChecked(settings.value("window/filters", false).toBool());
         signalPanel->setFiltersShown(filtersAction->isChecked());
@@ -718,7 +719,7 @@ private:
         connect(saveAs, &QAction::triggered, this, [this] { saveConfiguration(true); });
 
         auto *view = bar->addMenu("&View");
-        filtersAction = view->addAction("Signal &Filters");
+        filtersAction = view->addAction("&Filters");
         filtersAction->setCheckable(true);
         filtersAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M)); // Command on a Mac
         filtersAction->setToolTip("The filters of the selected signal, with the signal before and after each one");

@@ -15,5 +15,3 @@ QMap<QString, double> signalsFor(const QJsonObject &frame);
 enum class SignalType { Float, Int, Bool };
 SignalType signalType(const QString &address);
 QString signalTypeTag(SignalType type); // the OSC type tag of the namespace ("f", "i", "T")
-// The family a signal is listed under: /face, /hands/left, /hands/right, /body (and /hands for the count of hands)
-QString signalFamily(const QString &address);
