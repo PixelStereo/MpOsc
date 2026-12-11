@@ -1,5 +1,6 @@
 #include <pxs/ChainCards.h>
 #include <pxs/FilterEditor.h>
+#include "Configuration.h"
 #include "HoverHints.h"
 #include "OscCodec.h"
 #include "SignalFilters.h"
@@ -12,6 +13,7 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QFile>
 #include <QNetworkDatagram>
 #include <QJsonObject>
 #include <QCheckBox>
@@ -207,6 +209,93 @@ private slots:
         bodyTable->clearSelection();
         preview.render(&rendered);
         QCOMPARE(rendered.pixelColor(80, 40), QColor(Qt::black));
+    }
+
+    void aJsonConfigurationRoundTripsSignalsDevicesAndVideo()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QSettings settings(directory.filePath("local.ini"), QSettings::IniFormat);
+        const QByteArray cameraId("camera\0id", 9);
+        const QRectF roi(0.125, 0.125, 0.5, 0.5);
+        const QString filtersKey = QStringLiteral("signals/body/left/wrist/x/filters");
+        const auto filters = chainToText(invertChain("/body/left/wrist/x"));
+        const auto clip = directory.filePath("loop.mov");
+        QFile movie(clip);
+        QVERIFY(movie.open(QIODevice::WriteOnly));
+        movie.close();
+        settings.setValue("source/file", clip);
+        settings.setValue("source/positionMs", 1250);
+        settings.setValue("source/active", true);
+        settings.setValue("overlay/poseVisibility", 65);
+        settings.setValue("output/omt/enabled", true);
+        settings.setValue("output/omt/videoOpacity", 35);
+        settings.setValue("video/cameraId", cameraId);
+        settings.setValue("video/roi", roi);
+        settings.setValue("window/geometry", QByteArray("local geometry"));
+        settings.setValue("window/collapsed/body/left", true);
+        settings.setValue("signals/body/left/wrist/x/send", true);
+        settings.setValue(filtersKey, filters);
+        settings.setValue("devices/registry", QByteArrayLiteral(R"({"devices":[],"endpoints":[]})"));
+
+        const auto path = directory.filePath("test.mposc");
+        QString error;
+        QVERIFY2(mposc::saveConfigurationFile(path, settings, error), qPrintable(error));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto json = QJsonDocument::fromJson(file.readAll()).object();
+        QCOMPARE(json.value("version").toInt(), 2);
+        QVERIFY(json.value("devices").toObject().value("endpoints").isArray());
+        const auto signal = json.value("signals").toObject().value("/body/left/wrist/x").toObject();
+        QVERIFY(signal.value("send").toBool());
+        QVERIFY(signal.value("filters").isArray());
+        QVERIFY(json.value("window").toObject().contains("geometry"));
+        const auto source = json.value("source").toObject();
+        QCOMPARE(source.value("file").toString(), QStringLiteral("loop.mov"));
+        QCOMPARE(source.value("positionMs").toInt(), 1250);
+        QVERIFY(source.value("active").toBool());
+
+        const auto restored = mposc::readConfigurationFile(path, error);
+        QVERIFY2(restored.has_value(), qPrintable(error));
+        QCOMPARE(restored->value("video/cameraId").toByteArray(), cameraId);
+        QCOMPARE(restored->value("video/roi").toRectF(), roi);
+        QCOMPARE(mposc::resolveVideoPath(path, restored->value("source/file").toString()), clip);
+        QCOMPARE(restored->value("source/positionMs").toLongLong(), qint64(1250));
+        QCOMPARE(restored->value("overlay/poseVisibility").toInt(), 65);
+        QCOMPARE(restored->value("output/omt/videoOpacity").toInt(), 35);
+        QVERIFY(restored->value("output/omt/enabled").toBool());
+        QCOMPARE(restored->value(filtersKey).toString(), filters);
+        mposc::applyConfigurationSettings(settings, *restored);
+        QVERIFY(settings.value("window/collapsed/body/left").toBool());
+        QCOMPARE(settings.value("window/geometry").toByteArray(), QByteArray("local geometry"));
+    }
+
+    void legacyConfigurationsStillOpenAndInvalidJsonIsRejected()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto legacyPath = directory.filePath("legacy.mposc");
+        {
+            QSettings legacy(legacyPath, QSettings::IniFormat);
+            legacy.setValue("formatVersion", 1);
+            legacy.setValue("video/trackingMask", 8);
+            legacy.setValue("signals/body/left/wrist/x/send", true);
+            legacy.setValue("signals/body/landmark/15/x/send", true);
+        }
+        QString error;
+        const auto legacy = mposc::readConfigurationFile(legacyPath, error);
+        QVERIFY2(legacy.has_value(), qPrintable(error));
+        QCOMPARE(legacy->value("video/trackingMask").toInt(), 8);
+        QVERIFY(legacy->value("signals/body/left/wrist/x/send").toBool());
+        QVERIFY(!legacy->contains("signals/body/landmark/15/x/send"));
+
+        const auto invalidPath = directory.filePath("invalid.mposc");
+        QFile invalid(invalidPath);
+        QVERIFY(invalid.open(QIODevice::WriteOnly));
+        QVERIFY(invalid.write(R"({"format":"mposc","version":2,"video":{"roi":"invalid"}})") > 0);
+        invalid.close();
+        QVERIFY(!mposc::readConfigurationFile(invalidPath, error));
+        QVERIFY(error.contains("video/roi"));
     }
 
     void bodyTrackingRendersHeadPointsWithoutFaceTracking()

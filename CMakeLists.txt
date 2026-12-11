@@ -13,7 +13,7 @@ set(PXS_BUILD_TESTS OFF)
 option(PXS_CORE_BUILD_RTMIDI "Build the bundled native MIDI backend" ON)
 add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
 qt_add_executable(MpOsc WIN32 MACOSX_BUNDLE
-    src/app/main.cpp src/app/SelfTest.cpp src/app/SelfTest.h
+    src/app/main.cpp src/app/Configuration.cpp src/app/SelfTest.cpp src/app/SelfTest.h
     src/engine/OmtVideo.cpp src/engine/Destinations.cpp src/engine/MediaPipeClient.cpp src/engine/MediaPipeClient.h
     src/engine/MediaPipeRuntime.cpp src/engine/SignalFilters.cpp src/engine/SignalFilters.h src/engine/Signals.cpp src/engine/VideoInput.cpp src/engine/VideoInput.h
     src/ui/About.cpp src/ui/About.h src/ui/HoverHints.cpp src/ui/HoverHints.h src/ui/SignalMeter.h src/ui/SignalPanel.cpp src/ui/SignalPanel.h src/ui/SignalWidgets.h
@@ -86,11 +86,11 @@ option(MPOSC_TESTS "Build the interface tests" ON)
 if(MPOSC_TESTS)
     enable_testing()
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    qt_add_executable(mposc_ui_test tests/ui_test.cpp
+    qt_add_executable(mposc_ui_test tests/ui_test.cpp src/app/Configuration.cpp
         src/engine/Destinations.cpp src/engine/SignalFilters.cpp src/engine/Signals.cpp
         src/ui/HoverHints.cpp src/ui/SignalPanel.cpp src/ui/Theme.cpp src/ui/TrackingOverlay.cpp)
     set_target_properties(mposc_ui_test PROPERTIES AUTOMOC ON)
-    target_include_directories(mposc_ui_test PRIVATE src/engine src/ui)
+    target_include_directories(mposc_ui_test PRIVATE src/app src/engine src/ui)
     target_link_libraries(mposc_ui_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Test pxs::osc pxs::theme pxs::widgets pxs::interaction pxs::filterview pxs::devicesview pxs::devicemanager)
     add_test(NAME ui COMMAND mposc_ui_test)
     set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

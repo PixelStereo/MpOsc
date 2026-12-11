@@ -4,12 +4,15 @@
 #include <QMediaDevices>
 #include <QUrl>
 #include <QVideoFrame>
+#include <algorithm>
 
 VideoInput::VideoInput(QObject *parent) : QObject(parent)
 {
     capture.setVideoSink(&cameraSink);
     player.setVideoSink(&fileSink);
     player.setLoops(QMediaPlayer::Infinite);
+    connect(&player, &QMediaPlayer::durationChanged, this, &VideoInput::seekOnLoad);
+    connect(&player, &QMediaPlayer::seekableChanged, this, &VideoInput::seekOnLoad);
     connect(&cameraSink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
         if (current == Source::Camera && frame.isValid()) emit frameReady(frame.toImage());
     });
@@ -54,12 +57,27 @@ bool VideoInput::startCamera(const QByteArray &deviceId, qint64 pixelLimit)
     return false;
 }
 
-void VideoInput::openFile(const QString &path)
+void VideoInput::openFile(const QString &path, qint64 positionMs)
 {
     stop();
     current = Source::File;
     player.setSource(QUrl::fromLocalFile(path));
+    pendingPosition = positionMs;
+    seekOnLoad();
     player.play();
+}
+
+qint64 VideoInput::filePosition() const
+{
+    return pendingPosition > 0 ? pendingPosition : player.position();
+}
+
+void VideoInput::seekOnLoad()
+{
+    if (current != Source::File || pendingPosition <= 0 || !player.isSeekable() || player.duration() <= 0) return;
+    const auto position = std::min(pendingPosition, player.duration() - 1);
+    pendingPosition = 0;
+    player.setPosition(position);
 }
 
 void VideoInput::openShared(std::unique_ptr<SharedInput> receiver, bool allowFlip, QImage firstFrame)
@@ -74,6 +92,7 @@ void VideoInput::openShared(std::unique_ptr<SharedInput> receiver, bool allowFli
 void VideoInput::stop()
 {
     current = Source::None;
+    pendingPosition = 0;
     shared.reset();
     if (camera) camera->stop();
     player.stop();

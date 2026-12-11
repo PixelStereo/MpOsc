@@ -1,6 +1,7 @@
 #include "OscCodec.h"
 #include "SliderField.h"
 #include "Destinations.h"
+#include "Configuration.h"
 #include "MediaPipeClient.h"
 #include "MediaPipeRuntime.h"
 #include "SelfTest.h"
@@ -22,8 +23,6 @@
 #include "TrackingOverlay.h"
 
 #include <QtWidgets>
-#include <QSaveFile>
-#include <QTemporaryDir>
 #include <QCamera>
 #include <QMediaCaptureSession>
 #include <QMediaDevices>
@@ -108,7 +107,7 @@ public:
         startCameraButton = startCamera;
         startCamera->setEnabled(cameraChoice->count() != 0);
         auto *open = new QPushButton("Browse…");
-        auto *fileName = new QLabel("Choose a movie file");
+        fileName = new QLabel("Choose a movie file");
         fileName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         fileLayout->addWidget(fileName, 1);
         fileLayout->addWidget(open);
@@ -170,7 +169,7 @@ public:
                 }
                 auto receiver = openStream(mode, choice->data().toString());
                 if (receiver)
-                    startStream(mode, choice->text(), std::move(receiver));
+                    startStream(mode, {choice->data().toString(), choice->text()}, std::move(receiver));
                 else
                     status->setText(QStringLiteral("Could not open %1 sender").arg(mode.label));
             });
@@ -385,15 +384,10 @@ public:
                 status->setText("Camera permission denied");
             }
         });
-        connect(open, &QPushButton::clicked, this, [this, fileName] {
-            QSettings settings;
-            const auto path = QFileDialog::getOpenFileName(this, "Open video", settings.value("video/lastDirectory").toString());
-            if (path.isEmpty()) return;
-            settings.setValue("video/lastDirectory", QFileInfo(path).absolutePath());
-            fileName->setText(QFileInfo(path).fileName());
-            stopSource();
-            video.openFile(path);
-            stopButton->setEnabled(true);
+        connect(open, &QPushButton::clicked, this, [this] {
+            const auto directory = QSettings().value("video/lastDirectory").toString();
+            const auto path = QFileDialog::getOpenFileName(this, "Open video", directory);
+            if (!path.isEmpty()) openMovie(path);
         });
         connect(cameraQuality, &QComboBox::currentIndexChanged, this, [this, startCamera] {
             QSettings().setValue("video/cameraQuality", cameraQuality->currentData());
@@ -530,6 +524,15 @@ public:
         settings.setValue("overlay/hands", landmarkHands->currentIndex());
         settings.setValue("overlay/handLabels", landmarkLabels->isChecked());
         settings.setValue("overlay/handConfidence", landmarkConfidence->isChecked());
+        const bool sourceActive = video.source() != VideoInput::Source::None || pendingStream || missingMovie;
+        settings.setValue("source/active", sourceActive);
+        settings.setValue("source/file", moviePath);
+        settings.setValue("source/positionMs", video.source() == VideoInput::Source::File ? video.filePosition() : moviePosition);
+        const auto &sender = pendingStream ? requestedSender : activeSender;
+        settings.setValue("source/senderId", sender.id);
+        settings.setValue("source/senderName", sender.label);
+        for (const auto *output : {&sharedOutput, &omtOutput})
+            if (output->enabledAction) settings.setValue("output/" + output->key + "/enabled", bool(output->sender));
     }
 
     ~Window() override
@@ -548,6 +551,8 @@ public:
 private:
     struct Output {
         std::unique_ptr<VideoOutput> sender;
+        QString key;
+        QAction *enabledAction = nullptr;
         int videoOpacity = 100;
         int landmarkOpacity = 100;
     };
@@ -619,6 +624,8 @@ private:
         button->setMenu(menu);
         auto *enabled = menu->addAction("Enable output");
         enabled->setCheckable(true);
+        output.key = key;
+        output.enabledAction = enabled;
         connect(enabled, &QAction::toggled, this, [this, enabled, &output, openOutput, label](bool on) {
             if (!on) {
                 output.sender.reset();
@@ -667,7 +674,7 @@ private:
             service.reset();
     }
 
-    void selectInputMode(const QString &key)
+    void selectInputMode(const QString &key, bool discover = true)
     {
         int id = 0;
         for (auto *button : inputModes->buttons()) {
@@ -677,16 +684,7 @@ private:
         }
         if (auto *button = inputModes->button(id)) button->setChecked(true);
         inputPages->setCurrentIndex(id);
-        activateStreamMode();
-    }
-
-    static bool configurationKey(const QString &key)
-    {
-        if (key == "osc/send" || key == "devices/defaultOscOutput" || key.startsWith("signals/body/landmark/")) return false;
-        if (key.startsWith("signals/") &&
-            (key.endsWith("/routes") || key.endsWith("/targetDevice") || key.endsWith("/targetPath"))) return false;
-        return key.startsWith("signals/") || key.startsWith("video/") ||
-               key.startsWith("window/") || key.startsWith("osc/") || key.startsWith("devices/");
+        if (discover) activateStreamMode();
     }
 
     void installMenus(QVBoxLayout *layout)
@@ -799,27 +797,11 @@ private:
         if (saveAs || path.isEmpty()) path = QFileDialog::getSaveFileName(this, "Save MpOsc configuration", path, "MpOsc (*.mposc)");
         if (path.isEmpty()) return;
         if (!path.endsWith(".mposc", Qt::CaseInsensitive)) path += ".mposc";
-        QTemporaryDir staging;
-        if (!staging.isValid()) {
-            QMessageBox::warning(this, "MpOsc", "Could not create a temporary configuration file.");
-            return;
-        }
         QSettings local;
         storeSettings(local);
-        QSettings snapshot(staging.filePath("snapshot.ini"), QSettings::IniFormat);
-        for (const auto &key : local.allKeys())
-            if (configurationKey(key)) snapshot.setValue(key, local.value(key));
-        snapshot.setValue("formatVersion", 1);
-        snapshot.sync();
-        QFile data(snapshot.fileName());
-        QSaveFile file(path);
-        if (snapshot.status() != QSettings::NoError || !data.open(QIODevice::ReadOnly) || !file.open(QIODevice::WriteOnly)) {
-            QMessageBox::warning(this, "MpOsc", "Could not save the configuration.");
-            return;
-        }
-        const auto bytes = data.readAll();
-        if (data.error() != QFileDevice::NoError || file.write(bytes) != bytes.size() || !file.commit()) {
-            QMessageBox::warning(this, "MpOsc", "Could not save the configuration.");
+        QString error;
+        if (!mposc::saveConfigurationFile(path, local, error)) {
+            QMessageBox::warning(this, "MpOsc", QStringLiteral("Could not save the configuration. %1").arg(error));
             return;
         }
         rememberConfiguration(path);
@@ -830,21 +812,20 @@ private:
     {
         if (path.isEmpty()) path = QFileDialog::getOpenFileName(this, "Open MpOsc configuration", configurationPath, "MpOsc (*.mposc)");
         if (path.isEmpty()) return;
-        const QSettings snapshot(path, QSettings::IniFormat);
-        if (snapshot.value("formatVersion").toInt() != 1 || snapshot.status() != QSettings::NoError) {
-            QMessageBox::warning(this, "MpOsc", "This file is not a supported MpOsc configuration.");
+        QString error;
+        const auto configuration = mposc::readConfigurationFile(path, error);
+        if (!configuration) {
+            QMessageBox::warning(this, "MpOsc", QStringLiteral("Could not open the configuration. %1").arg(error));
             return;
         }
         stopSource();
         QSettings local;
-        for (const auto &group : {"signals", "video", "window", "osc", "devices"}) local.remove(group);
-        for (const auto &key : snapshot.allKeys()) {
-            if (configurationKey(key)) local.setValue(key, snapshot.value(key));
-        }
+        mposc::applyConfigurationSettings(local, *configuration);
         local.sync();
         signalPanel->clear();
         restoreGeometry(local.value("window/geometry").toByteArray());
         split->restoreState(local.value("window/split").toByteArray());
+        filtersAction->setChecked(local.value("window/filters", false).toBool());
         const int camera = cameraChoice->findData(local.value("video/cameraId").toByteArray());
         cameraChoice->setCurrentIndex(camera >= 0 ? camera : (cameraChoice->count() > 0 ? 0 : -1));
 #ifdef Q_OS_MACOS
@@ -852,7 +833,8 @@ private:
 #else
         video.setSharedFlip(local.value("video/sharedFlip", false).toBool());
 #endif
-        selectInputMode(local.value("video/inputMode", "camera").toString());
+        const auto inputMode = local.value("video/inputMode", "camera").toString();
+        selectInputMode(inputMode, !local.contains("source/active"));
         const int mask = local.value("video/trackingMask", 4).toInt();
         faceTracking->setChecked(mask & 4);
         handTracking->setChecked(mask & 2);
@@ -869,6 +851,56 @@ private:
         signalPanel->restoreRows(local);
         rememberConfiguration(path);
         status->setText("Configuration loaded");
+        for (auto *output : {&sharedOutput, &omtOutput})
+            if (output->enabledAction && local.contains("output/" + output->key + "/enabled"))
+                output->enabledAction->setChecked(local.value("output/" + output->key + "/enabled").toBool());
+        recallSource(local, path, inputMode, camera);
+    }
+
+    void openMovie(const QString &path, qint64 position = 0)
+    {
+        stopSource();
+        moviePath = QFileInfo(path).absoluteFilePath();
+        fileName->setText(QFileInfo(moviePath).fileName());
+        QSettings().setValue("video/lastDirectory", QFileInfo(moviePath).absolutePath());
+        video.openFile(moviePath, position);
+        stopButton->setEnabled(true);
+    }
+
+    void recallSource(const QSettings &settings, const QString &project, const QString &mode, int camera)
+    {
+        moviePath = mposc::resolveVideoPath(project, settings.value("source/file").toString());
+        moviePosition = std::max(qint64(0), settings.value("source/positionMs").toLongLong());
+        fileName->setText(moviePath.isEmpty() ? QStringLiteral("Choose a movie file") : QFileInfo(moviePath).fileName());
+        if (!settings.value("source/active").toBool()) return;
+
+        if (mode == "file") {
+            const QFileInfo original(moviePath);
+            if (original.isFile() && original.isReadable()) {
+                openMovie(moviePath, moviePosition);
+                return;
+            }
+
+            missingMovie = true;
+            fileName->setText(QStringLiteral("Missing video · %1").arg(original.fileName()));
+            status->setText("Video file missing");
+            QMessageBox notice(QMessageBox::Warning, "Video file missing",
+                               QStringLiteral("MpOsc could not open the saved video at:\n%1").arg(moviePath),
+                               QMessageBox::Cancel, this);
+            const auto *relink = notice.addButton(QStringLiteral("Relink…"), QMessageBox::AcceptRole);
+            notice.exec();
+            if (notice.clickedButton() != relink) return;
+            const auto path = QFileDialog::getOpenFileName(this, "Relink video", QFileInfo(project).absolutePath());
+            if (!path.isEmpty()) {
+                status->setText("Video relinked");
+                openMovie(path, moviePosition);
+            }
+        } else if (mode == "camera") {
+            if (camera >= 0) startCameraButton->click();
+            else status->setText("Saved camera is unavailable. Choose a camera to continue.");
+        } else {
+            activateStreamMode({settings.value("source/senderId").toString(), settings.value("source/senderName").toString()});
+        }
     }
 
     struct StreamMode {
@@ -912,7 +944,7 @@ private:
 #endif
     }
 
-    void activateStreamMode()
+    void activateStreamMode(SharedSender wanted = {})
     {
         for (auto *mode : {&sharedMode, &omtMode}) {
             if (mode->page != inputPages->currentIndex() || !mode->name) continue;
@@ -921,7 +953,10 @@ private:
                 return;
             }
             pendingStream = mode;
-            mode->name->setText(QStringLiteral("Waiting for a %1 sender…").arg(mode->label));
+            requestedSender = std::move(wanted);
+            mode->name->setText(requestedSender.label.isEmpty()
+                ? QStringLiteral("Waiting for a %1 sender…").arg(mode->label)
+                : QStringLiteral("Waiting for %1…").arg(requestedSender.label));
             stopButton->setEnabled(true);
             return;
         }
@@ -932,7 +967,19 @@ private:
         if (!pendingStream) return;
         if (!discoveryClock.isValid() || discoveryClock.elapsed() >= 500) {
             discoveryClock.start();
-            const auto senders = streamSenders(*pendingStream);
+            auto senders = streamSenders(*pendingStream);
+            if (!requestedSender.id.isEmpty() || !requestedSender.label.isEmpty()) {
+                const auto exact = std::find_if(senders.cbegin(), senders.cend(), [this](const SharedSender &sender) {
+                    return sender.id == requestedSender.id;
+                });
+                if (exact != senders.cend()) {
+                    const auto sender = *exact;
+                    senders = {sender};
+                } else {
+                    senders.removeIf([this](const SharedSender &sender) { return sender.label != requestedSender.label; });
+                    if (senders.size() != 1) senders.clear();
+                }
+            }
             candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&](const StreamCandidate &entry) {
                 return std::none_of(senders.begin(), senders.end(), [&](const SharedSender &sender) {
                     return sender.id == entry.sender.id;
@@ -949,17 +996,18 @@ private:
         for (auto &entry : candidates) {
             auto frame = entry.receiver->frame();
             if (frame.isNull()) continue;
-            startStream(*pendingStream, entry.sender.label, std::move(entry.receiver), std::move(frame));
+            startStream(*pendingStream, entry.sender, std::move(entry.receiver), std::move(frame));
             return;
         }
     }
 
-    void startStream(StreamMode &mode, QString name, std::unique_ptr<SharedInput> receiver, QImage firstFrame = {})
+    void startStream(StreamMode &mode, SharedSender sender, std::unique_ptr<SharedInput> receiver, QImage firstFrame = {})
     {
         stopSource();
         stopButton->setEnabled(true);
-        mode.name->setText(name);
-        sharedSourceLabel = QStringLiteral("%1 · %2").arg(mode.label, name);
+        activeSender = std::move(sender);
+        mode.name->setText(activeSender.label);
+        sharedSourceLabel = QStringLiteral("%1 · %2").arg(mode.label, activeSender.label);
         status->setText(waitingForSharedSource());
         video.openShared(std::move(receiver), &mode == &sharedMode, std::move(firstFrame));
     }
@@ -1044,7 +1092,11 @@ private:
 
     void stopSource()
     {
+        if (video.source() == VideoInput::Source::File) moviePosition = video.filePosition();
         video.stop();
+        missingMovie = false;
+        activeSender = {};
+        requestedSender = {};
         if (pendingStream) pendingStream->name->setText("Select a running sender");
         pendingStream = nullptr;
         candidates.clear();
@@ -1106,7 +1158,11 @@ private:
     QString configurationPath;
     QSplitter *split;
     VideoPreview *picture;
-    QLabel *status, *hint;
+    QLabel *status, *hint, *fileName;
+    QString moviePath;
+    qint64 moviePosition = 0;
+    bool missingMovie = false;
+    SharedSender activeSender, requestedSender;
     QString sharedSourceLabel;
     QString analysisStatus = QStringLiteral("Starting MediaPipe…");
     StreamMode sharedMode, omtMode;

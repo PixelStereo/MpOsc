@@ -21,7 +21,7 @@ No suit, no sensors, no cloud: tracking runs on your machine.</p>
 - **🎛 Shape every signal.** Smooth, delay, hold, debounce, envelope… each signal has its own chain of filters, with a bar under every step so you see what it does.
 - **💡 Configure OSC receivers.** Press **Cmd+K** (**Ctrl+K** on Windows) for the Device Manager.
 - **📺 Show your work.** Publish **MpOsc Landmarks** over OMT or Syphon: annotated video, or landmarks alone on a transparent background.
-- **💾 Keep your setup** in a `.mposc` file.
+- **💾 Keep your setup** in a versioned JSON `.mposc` file. Older INI-based `.mposc` files still open and are saved as JSON on the next save. Opening a configuration restores the selected source and resumes a running movie loop at its saved position. If the file moved, choose **Relink…** to locate it.
 
 ## First minute
 
