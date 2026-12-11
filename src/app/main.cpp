@@ -277,6 +277,7 @@ public:
         });
 
         split = new QSplitter;
+        split->setChildrenCollapsible(false);
         picture = new VideoPreview;
         const QRectF fullFrame(0, 0, 1, 1);
         const auto savedRoi = settings.value("video/roi", fullFrame).toRectF().intersected(fullFrame);
@@ -305,11 +306,11 @@ public:
         previewTools->addWidget(roi, 0, 0);
         previewTools->addWidget(resetRoi, 0, 1);
         previewTools->setColumnStretch(2, 1);
-        previewTools->addWidget(mirror, 0, 3);
-        previewTools->addWidget(overlay, 0, 4);
-        previewTools->addWidget(landmarkSettingsButton(), 1, 4);
+        previewTools->addWidget(overlay, 0, 3);
+        previewTools->addWidget(mirror, 1, 0, 1, 2, Qt::AlignLeft);
+        previewTools->addWidget(landmarkSettingsButton(), 1, 3);
         auto *outputTools = new QHBoxLayout;
-        outputTools->addWidget(new QLabel("Video outputs"));
+        outputTools->addWidget(new QLabel("Outputs"));
         outputTools->addStretch();
 #ifdef Q_OS_MACOS
         outputTools->addWidget(outputButton("Syphon", "syphon", sharedOutput, openSyphonOutput));
@@ -634,19 +635,24 @@ private:
                               std::unique_ptr<VideoOutput> (*openOutput)(const QString &))
     {
         auto *button = new QPushButton(label);
+        button->setObjectName("videoOutput");
+        button->setToolTip(QStringLiteral("%1 video output is off").arg(label));
         auto *menu = new QMenu(button);
         button->setMenu(menu);
         auto *enabled = menu->addAction("Enable output");
         enabled->setCheckable(true);
         output.key = key;
         output.enabledAction = enabled;
-        connect(enabled, &QAction::toggled, this, [this, enabled, &output, openOutput, label](bool on) {
-            if (!on) {
-                output.sender.reset();
-                return;
-            }
-            output.sender = openOutput(QStringLiteral("MpOsc Landmarks"));
-            if (output.sender) return;
+        connect(enabled, &QAction::toggled, this, [this, button, enabled, &output, openOutput, label](bool on) {
+            if (on) output.sender = openOutput(QStringLiteral("MpOsc Landmarks"));
+            else output.sender.reset();
+            const bool active = bool(output.sender);
+            button->setProperty("active", active);
+            button->setToolTip(active ? QStringLiteral("%1 video output is on").arg(label)
+                                      : QStringLiteral("%1 video output is off").arg(label));
+            button->style()->unpolish(button);
+            button->style()->polish(button);
+            if (!on || active) return;
             const QSignalBlocker block(enabled);
             enabled->setChecked(false);
             status->setText(output.key == "ndi" && !ndiAvailable()

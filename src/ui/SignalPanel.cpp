@@ -66,6 +66,7 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     });
 
     auto *controls = new QVBoxLayout(this);
+    controls->setContentsMargins(0, 0, 0, 0);
     search = new QLineEdit;
     search->setPlaceholderText("Filter signals by name");
     auto *searchTools = new QHBoxLayout;
@@ -83,8 +84,13 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     hideAll->setObjectName("hideAllLandmarks");
     showAll->setToolTip("Check Draw for every landmark with a signal, including undetected landmarks.");
     hideAll->setToolTip("Clear Draw for every landmark with a signal, including undetected landmarks.");
-    for (auto *button : {enableAll, disableAll, showAll, hideAll})
-        signalActions->addWidget(button, 1);
+    enableAll->setToolTip("Send all known signals to OSC devices.");
+    disableAll->setToolTip("Stop sending all known signals to OSC devices.");
+    signalActions->addWidget(enableAll, 1);
+    signalActions->addWidget(disableAll, 1);
+    signalActions->addSpacing(8);
+    signalActions->addWidget(showAll, 1);
+    signalActions->addWidget(hideAll, 1);
     connect(enableAll, &QPushButton::clicked, this, [this] {
         for (auto &row : rows) row.send->setChecked(true);
     });

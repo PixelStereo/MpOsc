@@ -7,6 +7,7 @@ void applyInterfacePalette(QApplication &app)
 {
     // The palette and the style sheet of the checkable buttons, sections and captions come from pxs; this is MpOsc's own
     pxs::apply(app, pxs::graphite(), QStringLiteral(R"(
+QPushButton#videoOutput[active="true"] { border-color:@focus; }
 QToolButton#signalPin, QToolButton#signalPin:hover, QToolButton#signalPin:checked,
 QToolButton#signalPin:pressed, QToolButton#signalPin:checked:hover,
 QToolButton#signalPin:checked:pressed { background:transparent; border:0; padding:0; }
