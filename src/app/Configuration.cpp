@@ -37,7 +37,7 @@ constexpr Field overlayFields[] = {
     {"pointScale", Kind::Integer}, {"hands", Kind::Integer}, {"handLabels", Kind::Boolean},
     {"handConfidence", Kind::Boolean},
 };
-constexpr const char *outputNames[] = {"syphon", "spout", "omt"};
+constexpr const char *outputNames[] = {"syphon", "spout", "omt", "ndi"};
 constexpr Field outputFields[] = {
     {"enabled", Kind::Boolean}, {"videoOpacity", Kind::Integer}, {"landmarkOpacity", Kind::Integer},
 };

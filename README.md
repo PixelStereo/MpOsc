@@ -16,20 +16,23 @@ No suit, no sensors, no cloud: tracking runs on your machine.</p>
 
 ## Move. It sends.
 
-- **🎥 Any picture in.** A camera, a video file, OMT, Syphon (macOS) or Spout (Windows). The preview shows the source resolution and the measured input frame rate.
+- **🎥 Any picture in.** A camera, a video file, NDI, OMT, Syphon (macOS) or Spout (Windows). The preview shows the source resolution and the measured input frame rate.
 - **🖐 Pick what matters.** Track face, hands and body, enable the signals you want, configure your OSC receivers in the Device Manager.
 - **🎛 Shape every signal.** Smooth, delay, hold, debounce, envelope… each signal has its own chain of filters, with a bar under every step so you see what it does.
 - **💡 Configure OSC receivers.** Press **Cmd+K** (**Ctrl+K** on Windows) for the Device Manager.
-- **📺 Show your work.** Publish **MpOsc Landmarks** over OMT or Syphon: annotated video, or landmarks alone on a transparent background.
+- **📺 Show your work.** Publish **MpOsc Landmarks** over NDI, OMT, Syphon (macOS) or Spout (Windows). Adjust video and landmark opacity independently, including landmarks alone on a transparent background.
 - **💾 Keep your setup** in a versioned JSON `.mposc` file. Older INI-based `.mposc` files still open and are saved as JSON on the next save. Opening a configuration restores the selected source and resumes a running movie loop at its saved position. If the file moved, choose **Relink…** to locate it.
 
 ## First minute
 
 1. Install. On an **Apple Silicon Mac**, unzip and move MpOsc to Applications (not notarized by Apple: you may have to allow it in *System Settings → Privacy & Security*). On **Windows x64**, run the installer.
-2. Choose a video source. With OMT, Syphon or Spout, MpOsc connects to the first sender that delivers a frame; **Choose sender…** switches.
+2. Choose a video source. With NDI, OMT, Syphon or Spout, MpOsc connects to the first sender that delivers a frame; **Choose sender…** switches.
 3. Open **Devices…** and configure the host and port of each OSC receiver. Check **Send** on the signals you want. Each enabled signal goes to every configured OSC output.
 
 Hover anything to read what it does, at the bottom right. With body tracking enabled, select a landmark signal such as **x** under **/body → /left → /wrist** to highlight the joint in the preview when it is visible. Its OSC address is `/body/left/wrist/x`. Left and right refer to the tracked person. **Draw** controls whether a landmark with a coordinate signal appears in the preview and video outputs. All axes of a landmark share the same checkbox state, which is saved in the configuration. Signal entries are saved when they are sent, pinned, or have a filter chain. Draw saves only landmarks hidden from the default overlay.
+
+
+NDI input and output use the [NDI Runtime](https://ndi.video/tools/). Install it separately, or point `NDI_RUNTIME_DIR_V6` to the directory containing the runtime library.
 
 ## Filter any signal
 

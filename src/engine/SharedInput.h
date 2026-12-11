@@ -22,3 +22,7 @@ std::unique_ptr<SharedInput> openSharedSender(const QString &id);
 bool omtAvailable();
 QList<SharedSender> omtSenders();
 std::unique_ptr<SharedInput> openOmtSender(const QString &id);
+
+bool ndiAvailable();
+QList<SharedSender> ndiSenders();
+std::unique_ptr<SharedInput> openNdiSender(const QString &id);

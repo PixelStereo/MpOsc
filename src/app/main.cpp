@@ -148,6 +148,11 @@ public:
             addInputMode(button, page, key);
             mode.page = inputModes->id(button);
             connect(choose, &QPushButton::clicked, this, [this, choose, &mode] {
+                if (&mode == &ndiMode && !ndiAvailable()) {
+                    mode.name->setText("NDI runtime required");
+                    status->setText("Install the NDI Runtime to receive NDI video.");
+                    return;
+                }
                 QMenu menu;
                 for (const auto &sender : streamSenders(mode)) {
                     auto *action = menu.addAction(sender.label);
@@ -184,6 +189,7 @@ public:
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         addStreamMode("OMT", "omt", omtMode);
 #endif
+        addStreamMode("NDI", "ndi", ndiMode);
         addInputMode(fileMode, filePage, "file");
         connect(inputModes, &QButtonGroup::idClicked, this, [this](int id) {
             if (inputPages->currentIndex() == id &&
@@ -313,6 +319,7 @@ public:
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         outputTools->addWidget(outputButton("OMT", "omt", omtOutput, openOmtOutput));
 #endif
+        outputTools->addWidget(outputButton("NDI", "ndi", ndiOutput, openNdiOutput));
         loadPreviewOptions(settings);
         resolution = new QLabel("No video frame");
         telemetry = new QLabel(analysisStatus);
@@ -533,7 +540,7 @@ public:
         const auto &sender = pendingStream ? requestedSender : activeSender;
         settings.setValue("source/senderId", sender.id);
         settings.setValue("source/senderName", sender.label);
-        for (const auto *output : {&sharedOutput, &omtOutput})
+        for (const auto *output : {&sharedOutput, &omtOutput, &ndiOutput})
             if (output->enabledAction) settings.setValue("output/" + output->key + "/enabled", bool(output->sender));
     }
 
@@ -642,7 +649,9 @@ private:
             if (output.sender) return;
             const QSignalBlocker block(enabled);
             enabled->setChecked(false);
-            status->setText(QStringLiteral("Could not start %1").arg(label));
+            status->setText(output.key == "ndi" && !ndiAvailable()
+                ? QStringLiteral("Install the NDI Runtime to publish NDI video.")
+                : QStringLiteral("Could not start the %1 output").arg(label));
         });
         auto *form = menuForm(menu);
         percentField(form, "Video opacity", "output/" + key + "/videoOpacity", output.videoOpacity);
@@ -854,7 +863,7 @@ private:
         signalPanel->restoreRows(local);
         rememberConfiguration(path);
         status->setText("Configuration loaded");
-        for (auto *output : {&sharedOutput, &omtOutput})
+        for (auto *output : {&sharedOutput, &omtOutput, &ndiOutput})
             if (output->enabledAction && local.contains("output/" + output->key + "/enabled"))
                 output->enabledAction->setChecked(local.value("output/" + output->key + "/enabled").toBool());
         recallSource(local, path, inputMode, camera);
@@ -919,6 +928,8 @@ private:
 
     QList<SharedSender> streamSenders(const StreamMode &mode)
     {
+        if (&mode == &ndiMode)
+            return withoutOutput(ndiSenders(), ndiOutput.sender);
         if (&mode == &omtMode)
             return withoutOutput(omtSenders(), omtOutput.sender);
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
@@ -930,15 +941,13 @@ private:
 
     static QList<SharedSender> withoutOutput(QList<SharedSender> senders, const std::unique_ptr<VideoOutput> &output)
     {
-        if (output) {
-            const auto id = output->senderId();
-            senders.removeIf([&](const SharedSender &sender) { return sender.id == id; });
-        }
+        if (output) senders.removeIf([&](const SharedSender &sender) { return output->matchesSender(sender.id); });
         return senders;
     }
 
     std::unique_ptr<SharedInput> openStream(const StreamMode &mode, const QString &id)
     {
+        if (&mode == &ndiMode) return openNdiSender(id);
         if (&mode == &omtMode) return openOmtSender(id);
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         return openSharedSender(id);
@@ -949,10 +958,15 @@ private:
 
     void activateStreamMode(SharedSender wanted = {})
     {
-        for (auto *mode : {&sharedMode, &omtMode}) {
+        for (auto *mode : {&sharedMode, &omtMode, &ndiMode}) {
             if (mode->page != inputPages->currentIndex() || !mode->name) continue;
             if (mode == &omtMode && !omtAvailable()) {
                 mode->name->setText("OMT runtime unavailable");
+                return;
+            }
+            if (mode == &ndiMode && !ndiAvailable()) {
+                mode->name->setText("NDI runtime required");
+                status->setText("Install the NDI Runtime to receive NDI video.");
                 return;
             }
             pendingStream = mode;
@@ -1018,7 +1032,7 @@ private:
     void publishFrame(const QImage &source, const QRect &area, const QJsonObject &result)
     {
         const auto fps = inferenceRate > 0 ? inferenceRate : frameRate > 0 ? frameRate : 30.0;
-        for (const auto *output : {&sharedOutput, &omtOutput}) {
+        for (const auto *output : {&sharedOutput, &omtOutput, &ndiOutput}) {
             if (!output->sender) continue;
             QImage frame(source.size(), QImage::Format_ARGB32);
             if (frame.isNull()) continue;
@@ -1168,13 +1182,13 @@ private:
     SharedSender activeSender, requestedSender;
     QString sharedSourceLabel;
     QString analysisStatus = QStringLiteral("Starting MediaPipe…");
-    StreamMode sharedMode, omtMode;
+    StreamMode sharedMode, omtMode, ndiMode;
     StreamMode *pendingStream = nullptr;
     std::vector<StreamCandidate> candidates;
     QElapsedTimer discoveryClock, frameRateClock;
     double frameRate = -1;
     int frameCount = 0;
-    Output sharedOutput, omtOutput;
+    Output sharedOutput, omtOutput, ndiOutput;
     struct PreviewField {
         QString key;
         SliderField *field;
