@@ -103,6 +103,20 @@ else
     omt_folder="$(dirname "$app")"
 fi
 "$python_cmd" scripts/setup_omt.py "$omt_folder" --cache "$build_dir/omt-cache"
+if [[ "${MPOSC_NDI:-1}" != 0 ]]; then
+    ndi_library=libndi.dylib
+    if [[ "$platform" != Darwin ]]; then ndi_library=Processing.NDI.Lib.x64.dll; fi
+    # NDI-SDK.txt is written last: without it the fetch did not finish
+    if [[ ! -f "$build_dir/ndi/NDI-SDK.txt" ]]; then
+        echo "Fetching the NDI runtime: this accepts the NDI SDK License Agreement (https://ndi.video/sdk/)." \
+             "MPOSC_NDI=0 builds without it."
+        "$python_cmd" third_party/pxs-av/scripts/fetch_ndi.py --accept-ndi-sdk-license "$build_dir/ndi"
+    fi
+    notices="$omt_folder"
+    if [[ "$platform" == Darwin ]]; then notices="$app/Contents/Resources"; fi
+    cp "$build_dir/ndi/$ndi_library" "$omt_folder/"
+    cp "$build_dir/ndi/Processing.NDI.Lib.Licenses.txt" "$build_dir/ndi/NDI-NOTICE.txt" "$notices/"
+fi
 
 if [[ "$run" == 1 ]]; then
     if ! NYXMAP_MEDIAPIPE_DELEGATE=cpu "$executable" --check-mediapipe; then

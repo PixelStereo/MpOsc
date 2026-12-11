@@ -1,77 +1,54 @@
 #include "VideoOutput.h"
 
-#import <Syphon/SyphonOpenGLServer.h>
-#import <Syphon/SyphonServerDirectory.h>
-#import <OpenGL/gl.h>
+#include <pxs/av/syphon.h>
+
+#import <Metal/Metal.h>
 
 namespace {
 class SyphonOutput final : public VideoOutput {
 public:
-    SyphonOutput(SyphonOpenGLServer *server, CGLContextObj context)
-        : server(server), context(context) {}
+    SyphonOutput(id<MTLDevice> device, std::unique_ptr<pxs::av::syphon::Server> server)
+        : device(device), queue([device newCommandQueue]), server(std::move(server)) {}
 
-    ~SyphonOutput() override
-    {
-        [server stop];
-        const auto previous = CGLGetCurrentContext();
-        if (CGLSetCurrentContext(context) == kCGLNoError) {
-            if (texture) glDeleteTextures(1, &texture);
-            CGLSetCurrentContext(previous);
-        }
-        CGLReleaseContext(context);
-    }
-
-    QString senderId() const override
-    {
-        NSString *uuid = (NSString *)server.serverDescription[SyphonServerDescriptionUUIDKey];
-        return uuid ? QString::fromNSString(uuid) : QString();
-    }
+    QString senderId() const override { return QString::fromStdString(server->sourceId()); }
 
     void publish(const QImage &image, double) override
     {
         @autoreleasepool {
-            const auto previous = CGLGetCurrentContext();
-            if (CGLSetCurrentContext(context) != kCGLNoError) return;
-            if (!texture) glGenTextures(1, &texture);
-            glBindTexture(GL_TEXTURE_RECTANGLE_ARB, texture);
-            if (size != image.size()) {
-                glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTexImage2D(GL_TEXTURE_RECTANGLE_ARB, 0, GL_RGBA8, image.width(), image.height(), 0,
-                             GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
-                size = image.size();
+            // Syphon wants the bottom row first.
+            const auto pixels = image.mirrored().convertToFormat(QImage::Format_ARGB32);
+            if (pixels.isNull()) return;
+            if (!texture || texture.width != NSUInteger(pixels.width()) || texture.height != NSUInteger(pixels.height())) {
+                auto *description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                    width:pixels.width() height:pixels.height() mipmapped:NO];
+                texture = [device newTextureWithDescriptor:description];
             }
-            glTexSubImage2D(GL_TEXTURE_RECTANGLE_ARB, 0, 0, 0, image.width(), image.height(),
-                            GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, image.constBits());
-            [server publishFrameTexture:texture textureTarget:GL_TEXTURE_RECTANGLE_ARB
-                imageRegion:NSMakeRect(0, 0, image.width(), image.height())
-                textureDimensions:NSMakeSize(image.width(), image.height()) flipped:YES];
-            CGLSetCurrentContext(previous);
+            if (!texture) return;
+            [texture replaceRegion:MTLRegionMake2D(0, 0, pixels.width(), pixels.height()) mipmapLevel:0
+                withBytes:pixels.constBits() bytesPerRow:pixels.bytesPerLine()];
+            id<MTLCommandBuffer> command = [queue commandBuffer];
+            if (!server->record((__bridge void *)command, (__bridge void *)texture)) return;
+            [command commit];
+            [command waitUntilCompleted];
+            if (command.status == MTLCommandBufferStatusCompleted) server->publish();
         }
     }
 
 private:
-    SyphonOpenGLServer *server;
-    CGLContextObj context;
-    GLuint texture = 0;
-    QSize size;
+    id<MTLDevice> device;
+    id<MTLCommandQueue> queue;
+    std::unique_ptr<pxs::av::syphon::Server> server;
+    id<MTLTexture> texture = nil;
 };
 }
 
 std::unique_ptr<VideoOutput> openSyphonOutput(const QString &name)
 {
     @autoreleasepool {
-        CGLPixelFormatObj format = nullptr;
-        GLint count = 0;
-        const CGLPixelFormatAttribute attributes[] = {kCGLPFAAccelerated, CGLPixelFormatAttribute(0)};
-        if (CGLChoosePixelFormat(attributes, &format, &count) != kCGLNoError || !format) return {};
-        CGLContextObj context = nullptr;
-        const auto error = CGLCreateContext(format, nullptr, &context);
-        CGLReleasePixelFormat(format);
-        if (error != kCGLNoError || !context) return {};
-        auto *server = [[SyphonOpenGLServer alloc] initWithName:name.toNSString() context:context options:nil];
-        if (server) return std::make_unique<SyphonOutput>(server, context);
-        CGLReleaseContext(context);
-        return {};
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        if (!device) return {};
+        auto server = pxs::av::syphon::createServer((__bridge void *)device, name.toStdString());
+        if (!server) return {};
+        return std::make_unique<SyphonOutput>(device, std::move(server));
     }
 }
