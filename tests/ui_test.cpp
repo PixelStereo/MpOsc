@@ -235,6 +235,7 @@ private slots:
         settings.setValue("window/geometry", QByteArray("local geometry"));
         settings.setValue("window/collapsed/body/left", true);
         settings.setValue("signals/body/left/wrist/x/send", true);
+        settings.setValue("draw/body/left/wrist", false);
         settings.setValue(filtersKey, filters);
         settings.setValue("devices/registry", QByteArrayLiteral(R"({"devices":[],"endpoints":[]})"));
 
@@ -249,6 +250,9 @@ private slots:
         const auto signal = json.value("signals").toObject().value("/body/left/wrist/x").toObject();
         QVERIFY(signal.value("send").toBool());
         QVERIFY(signal.value("filters").isArray());
+        const auto draw = json.value("draw").toObject();
+        QVERIFY(draw.contains("/body/left/wrist"));
+        QVERIFY(!draw.value("/body/left/wrist").toBool());
         QVERIFY(json.value("window").toObject().contains("geometry"));
         const auto source = json.value("source").toObject();
         QCOMPARE(source.value("file").toString(), QStringLiteral("loop.mov"));
@@ -265,6 +269,8 @@ private slots:
         QCOMPARE(restored->value("output/omt/videoOpacity").toInt(), 35);
         QVERIFY(restored->value("output/omt/enabled").toBool());
         QCOMPARE(restored->value(filtersKey).toString(), filters);
+        QVERIFY(restored->contains("draw/body/left/wrist"));
+        QVERIFY(!restored->value("draw/body/left/wrist").toBool());
         mposc::applyConfigurationSettings(settings, *restored);
         QVERIFY(settings.value("window/collapsed/body/left").toBool());
         QCOMPARE(settings.value("window/geometry").toByteArray(), QByteArray("local geometry"));
@@ -298,6 +304,38 @@ private slots:
         QVERIFY(error.contains("video/roi"));
     }
 
+    void drawIsSharedByTheAxesOfOneBodyLandmark()
+    {
+        SignalPanel panel;
+        QSet<int> hidden;
+        panel.setLandmarkDrawingChanged([&](const QSet<int> &points) { hidden = points; });
+        QJsonArray points;
+        for (int i = 0; i < 15; ++i) points.append(QJsonArray());
+        points.append(QJsonArray{0.25, 0.50, -0.25});
+        const QJsonObject pose{{"pose", QJsonArray{QJsonObject{{"points", points}}}}};
+        panel.update(pose);
+
+        QCheckBox *x = nullptr, *y = nullptr;
+        for (auto *check : panel.findChildren<QCheckBox *>()) {
+            if (check->accessibleName() == "Draw /body/left/wrist/x") x = check;
+            if (check->accessibleName() == "Draw /body/left/wrist/y") y = check;
+        }
+        QVERIFY(x && y);
+        QVERIFY(x->isChecked() && y->isChecked());
+        x->setChecked(false);
+        QVERIFY(!y->isChecked());
+        QVERIFY(hidden.contains(15));
+
+        SignalPanel restored;
+        restored.setLandmarkDrawingChanged([&](const QSet<int> &points) { hidden = points; });
+        QVERIFY(hidden.contains(15));
+
+        y->setChecked(true);
+        QVERIFY(x->isChecked());
+        QVERIFY(hidden.isEmpty());
+        QVERIFY(!QSettings().contains("draw/body/left/wrist"));
+    }
+
     void bodyTrackingRendersHeadPointsWithoutFaceTracking()
     {
         QImage image(100, 100, QImage::Format_RGB32);
@@ -308,6 +346,15 @@ private slots:
         drawTrackingOverlay(painter, image.rect(), pose, false, {});
         painter.end();
         QCOMPARE(image.pixelColor(50, 20), QColor("#e4edf6"));
+        QCOMPARE(image.pixelColor(55, 15), QColor("#5dd9ff"));
+
+        image.fill(Qt::black);
+        TrackingOverlayOptions options;
+        options.hiddenBodyLandmarks.insert(0);
+        QVERIFY(painter.begin(&image));
+        drawTrackingOverlay(painter, image.rect(), pose, false, options);
+        painter.end();
+        QCOMPARE(image.pixelColor(50, 20), QColor(Qt::black));
         QCOMPARE(image.pixelColor(55, 15), QColor("#5dd9ff"));
     }
 

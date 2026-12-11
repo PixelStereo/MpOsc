@@ -56,6 +56,8 @@ public:
     // what listens to the namespace follows it
     void setSignalFired(std::function<void(const QString &address, const QVariant &value)> callback) { signalFired = std::move(callback); }
     void setLandmarkSelected(std::function<void(int)> callback) { landmarkSelected = std::move(callback); }
+    void setLandmarkDrawingChanged(std::function<void(const QSet<int> &)> callback);
+    void restoreLandmarkDrawing(const QSettings &settings);
     // The chain of a signal, as it is now
     FilterChain chainOf(const QString &address) const;
     // The detail of a signal: its chain of filters, with the signal before and after each filter. Hidden until asked (Ctrl+M)
@@ -71,6 +73,8 @@ private:
         QTreeWidgetItem *item = nullptr;
         pxs::filterview::SignalMeter *meter = nullptr;
         QCheckBox *send = nullptr;
+        QCheckBox *draw = nullptr;
+        int landmark = -1;
         SignalFilter filter;
         bool pinned = false, initialized = false;
         QSet<quint64> sentTo;
@@ -88,6 +92,7 @@ private:
     void select(const QString &address);
     void setChain(const QString &address, FilterChain chain, bool save);
     void showBadge(Row &row);
+    void updateLandmarkDrawing();
     void familyMenu(const QString &family, const QPoint &globalPosition);
 
     void buildDeviceManager();
@@ -114,4 +119,6 @@ private:
     std::function<void(const QString &)> signalKnown;
     std::function<void(const QString &, const QVariant &)> signalFired;
     std::function<void(int)> landmarkSelected;
+    std::function<void(const QSet<int> &)> landmarkDrawingChanged;
+    QSet<int> hiddenLandmarks;
 };

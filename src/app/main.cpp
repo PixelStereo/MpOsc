@@ -495,6 +495,10 @@ public:
             }
         });
         signalPanel->setLandmarkSelected([this](int index) { picture->highlightLandmark(index); });
+        signalPanel->setLandmarkDrawingChanged([this](const QSet<int> &hidden) {
+            picture->overlayOptions.hiddenBodyLandmarks = hidden;
+            picture->update();
+        });
         signalPanel->restoreRows(settings);
         exposeControls(settings);
         selectInputMode(settings.value("video/inputMode", "camera").toString());
@@ -544,6 +548,7 @@ public:
         mediapipe.shutdown();
         service.reset();
         signalPanel->setLandmarkSelected({});
+        signalPanel->setLandmarkDrawingChanged({});
         // Bound widgets unregister their observers when destroyed, while the tree is still alive.
         qDeleteAll(findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
     }
@@ -848,6 +853,7 @@ private:
         loadDetectionOptions(local);
         loadPreviewOptions(local);
         signalPanel->restoreDevices(local);
+        signalPanel->restoreLandmarkDrawing(local);
         signalPanel->restoreRows(local);
         rememberConfiguration(path);
         status->setText("Configuration loaded");

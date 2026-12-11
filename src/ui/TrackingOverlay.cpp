@@ -13,13 +13,14 @@ const QColor left("#5dd9ff"), right("#ffc16b"), white("#e4edf6");
 
 class Landmarks {
 public:
-    Landmarks(const QJsonObject &detection, QRectF area, bool mirror, const TrackingOverlayOptions &options)
+    Landmarks(const QJsonObject &detection, QRectF area, bool mirror, const TrackingOverlayOptions &options,
+              bool filterBody = false)
         : points(detection.value("points").toArray()), visibility(detection.value("visibility").toArray()),
-          area(area), mirror(mirror), options(options) {}
+          area(area), mirror(mirror), options(options), filterBody(filterBody) {}
 
     std::optional<QPointF> point(int index) const
     {
-        if (index < 0 || index >= points.size()) return {};
+        if (index < 0 || index >= points.size() || (filterBody && options.hiddenBodyLandmarks.contains(index))) return {};
         if (index < visibility.size() && visibility.at(index).toDouble() < options.poseVisibility / 100.0) return {};
         const auto p = points.at(index).toArray();
         if (p.size() < 2 || !p.at(0).isDouble() || !p.at(1).isDouble()) return {};
@@ -61,6 +62,7 @@ private:
     QRectF area;
     bool mirror;
     const TrackingOverlayOptions &options;
+    bool filterBody;
 };
 
 void drawFace(QPainter &p, const Landmarks &face)
@@ -128,11 +130,15 @@ void drawPose(QPainter &p, const Landmarks &pose)
     pose.dots(p, {4,5,6,8}, right, 2.2);
     pose.chain(p, {11,12,24,23,11}, white, 2);
     pose.chain(p, {11,13,15}, left, 2.3);
+    pose.chain(p, {15,17,19,15,21}, left, 1.4);
     pose.chain(p, {23,25,27,29,31,27}, left, 2.3);
     pose.chain(p, {12,14,16}, right, 2.3);
+    pose.chain(p, {16,18,20,16,22}, right, 1.4);
     pose.chain(p, {24,26,28,30,32,28}, right, 2.3);
     pose.dots(p, {11,13,15,23,25,27,29,31}, left, 3.1);
+    pose.dots(p, {17,19,21}, left, 2.2);
     pose.dots(p, {12,14,16,24,26,28,30,32}, right, 3.1);
+    pose.dots(p, {18,20,22}, right, 2.2);
 }
 }
 
@@ -143,7 +149,7 @@ void drawTrackingOverlay(QPainter &painter, const QRectF &area, const QJsonObjec
     painter.setClipRect(area, Qt::IntersectClip);
     painter.setRenderHint(QPainter::Antialiasing);
     for (const auto &value : result.value("pose").toArray())
-        drawPose(painter, Landmarks(value.toObject(), area, mirror, options));
+        drawPose(painter, Landmarks(value.toObject(), area, mirror, options, true));
     for (const auto &value : result.value("face").toArray())
         drawFace(painter, Landmarks(value.toObject(), area, mirror, options));
     for (const auto &value : result.value("hands").toArray()) {

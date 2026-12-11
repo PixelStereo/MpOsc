@@ -127,11 +127,15 @@ bool readSection(const QJsonObject &object, const QString &prefix, const Field (
 QJsonObject snapshot(const QSettings &settings, const QString &projectFile = {})
 {
     auto window = section(settings, "window/", windowFields);
-    QJsonObject collapsed, signalObjects, outputs;
+    QJsonObject collapsed, signalObjects, draw, outputs;
     const auto keys = settings.allKeys();
     for (const auto &key : keys) {
         if (key.startsWith("window/collapsed/")) {
             collapsed.insert(key.mid(16), settings.value(key).toBool());
+            continue;
+        }
+        if (key.startsWith("draw/")) {
+            draw.insert(key.mid(4), settings.value(key).toBool());
             continue;
         }
         if (!key.startsWith("signals/")) continue;
@@ -154,7 +158,7 @@ QJsonObject snapshot(const QSettings &settings, const QString &projectFile = {})
     const auto devices = QJsonDocument::fromJson(settings.value("devices/registry").toByteArray()).object();
     return {{"format", "mposc"}, {"version", version}, {"video", section(settings, "video/", videoFields)},
             {"source", source}, {"window", window}, {"overlay", section(settings, "overlay/", overlayFields)},
-            {"outputs", outputs}, {"signals", signalObjects}, {"devices", devices}};
+            {"outputs", outputs}, {"signals", signalObjects}, {"draw", draw}, {"devices", devices}};
 }
 
 std::optional<QVariantMap> readSnapshot(const QJsonObject &root, QString &error)
@@ -163,7 +167,7 @@ std::optional<QVariantMap> readSnapshot(const QJsonObject &root, QString &error)
         error = QStringLiteral("This file is not a supported MpOsc configuration.");
         return std::nullopt;
     }
-    for (const auto *key : {"video", "source", "window", "overlay", "outputs", "signals", "devices"})
+    for (const auto *key : {"video", "source", "window", "overlay", "outputs", "signals", "draw", "devices"})
         if (root.contains(key) && !root.value(key).isObject()) {
             error = QStringLiteral("Expected an object for %1.").arg(QString::fromLatin1(key));
             return std::nullopt;
@@ -186,6 +190,15 @@ std::optional<QVariantMap> readSnapshot(const QJsonObject &root, QString &error)
         if (!readSection(output.toObject(), QStringLiteral("output/") + name + '/', outputFields, settings, error))
             return std::nullopt;
     }
+    const auto draw = root.value("draw").toObject();
+    for (auto i = draw.begin(); i != draw.end(); ++i) {
+        if (!addressKey(i.key()) || !i.value().isBool()) {
+            error = QStringLiteral("Invalid drawing setting for %1.").arg(i.key());
+            return std::nullopt;
+        }
+        settings.insert("draw" + i.key(), i.value().toBool());
+    }
+
     const auto collapsed = window.value("collapsed");
     if (!collapsed.isUndefined() && !collapsed.isObject()) {
         error = QStringLiteral("Invalid signal branch settings.");
@@ -299,7 +312,7 @@ void applyConfigurationSettings(QSettings &settings, const QVariantMap &configur
 {
     for (const auto &field : videoFields) settings.remove(QStringLiteral("video/") + field.name);
     for (const auto &field : windowFields) settings.remove(QStringLiteral("window/") + field.name);
-    for (const auto &group : {"window/collapsed", "source", "overlay", "output", "signals", "devices"}) settings.remove(group);
+    for (const auto &group : {"window/collapsed", "source", "overlay", "output", "signals", "draw", "devices"}) settings.remove(group);
     for (auto i = configuration.cbegin(); i != configuration.cend(); ++i)
         settings.setValue(i.key(), i.value());
 }

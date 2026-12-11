@@ -52,6 +52,7 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     : QWidget(parent), devices(deviceName)
 {
     restoreDevices(QSettings());
+    restoreLandmarkDrawing(QSettings());
     connect(&devices, &pxs::devices::Devices::changed, this, [this] {
         if (restoringDevices) return;
         refreshOscOutputs();
@@ -92,14 +93,15 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
         view->setSelectionMode(QAbstractItemView::SingleSelection);
         view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
         view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        view->setHeaderLabels({"Signal", "Value", "Send", "Filters"});
+        view->setHeaderLabels({"Signal", "Value", "Send", "Draw", "Filters"});
         auto *header = view->header();
         header->setStretchLastSection(false);
         header->setSectionResizeMode(0, QHeaderView::Stretch);
-        for (int column : {1, 2, 3}) header->setSectionResizeMode(column, QHeaderView::Fixed);
+        for (int column : {1, 2, 3, 4}) header->setSectionResizeMode(column, QHeaderView::Fixed);
         header->resizeSection(1, 90);
         header->resizeSection(2, 46);
-        header->resizeSection(3, 52);
+        header->resizeSection(3, 46);
+        header->resizeSection(4, 52);
         header->setSortIndicatorShown(false);
         header->setSectionsClickable(false);
         view->setSortingEnabled(true);
@@ -290,12 +292,39 @@ void SignalPanel::setSignalKnown(std::function<void(const QString &)> callback)
         for (auto i = rows.cbegin(); i != rows.cend(); ++i) signalKnown(i.key());
 }
 
+void SignalPanel::setLandmarkDrawingChanged(std::function<void(const QSet<int> &)> callback)
+{
+    landmarkDrawingChanged = std::move(callback);
+    if (landmarkDrawingChanged) landmarkDrawingChanged(hiddenLandmarks);
+}
+
+void SignalPanel::restoreLandmarkDrawing(const QSettings &settings)
+{
+    hiddenLandmarks.clear();
+    for (const auto &key : settings.allKeys()) {
+        if (!key.startsWith("draw/") || settings.value(key).toBool()) continue;
+        const int index = bodyLandmarkIndex(key.mid(4) + "/x");
+        if (index >= 0) hiddenLandmarks.insert(index);
+    }
+    updateLandmarkDrawing();
+}
+
+void SignalPanel::updateLandmarkDrawing()
+{
+    for (auto &row : rows) {
+        if (!row.draw) continue;
+        const QSignalBlocker block(row.draw);
+        row.draw->setChecked(!hiddenLandmarks.contains(row.landmark));
+    }
+    if (landmarkDrawingChanged) landmarkDrawingChanged(hiddenLandmarks);
+}
+
 void SignalPanel::showBadge(Row &row)
 {
     const auto count = row.filter.chain().size();
-    row.item->setText(3, count ? QStringLiteral("≋ %1").arg(count) : QString());
-    row.item->setTextAlignment(3, Qt::AlignCenter);
-    row.item->setToolTip(3, count ? QStringLiteral("%1 filters").arg(count) : QString());
+    row.item->setText(4, count ? QStringLiteral("≋ %1").arg(count) : QString());
+    row.item->setTextAlignment(4, Qt::AlignCenter);
+    row.item->setToolTip(4, count ? QStringLiteral("%1 filters").arg(count) : QString());
 }
 
 // The row of a signal, in the pinned table or under its family
@@ -360,6 +389,30 @@ void SignalPanel::buildItem(const QString &address, Row &row)
         r.meter->setEnabled(enabled);
         QSettings().setValue(key + "/send", enabled);
     });
+    if (row.landmark >= 0) {
+        auto *draw = new QCheckBox;
+        const auto point = address.left(address.lastIndexOf('/'));
+        draw->setAccessibleName(QStringLiteral("Draw ") + address);
+        draw->setToolTip(QStringLiteral("Draw %1 in the body overlay. All axes share this setting.").arg(point));
+        draw->setChecked(!hiddenLandmarks.contains(row.landmark));
+        auto *cell = new QWidget;
+        auto *layout = new QHBoxLayout(cell);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(draw, 0, Qt::AlignCenter);
+        view->setItemWidget(item, 3, cell);
+        row.draw = draw;
+        connect(draw, &QCheckBox::toggled, this, [this, point, index = row.landmark](bool enabled) {
+            QSettings settings;
+            if (enabled) {
+                hiddenLandmarks.remove(index);
+                settings.remove("draw" + point);
+            } else {
+                hiddenLandmarks.insert(index);
+                settings.setValue("draw" + point, false);
+            }
+            updateLandmarkDrawing();
+        });
+    }
     showBadge(row);
     resizePinnedTable();
 }
@@ -369,6 +422,7 @@ SignalPanel::Row SignalPanel::makeRow(const QString &address, const QSettings &s
     if (signalKnown) signalKnown(address);
     const auto key = settingsKey(address);
     Row row;
+    row.landmark = bodyLandmarkIndex(address);
     row.pinned = settings.value(key + "/pinned", false).toBool();
     row.filter.setChain(chainFromText(settings.value(key + "/filters").toString()));
     buildItem(address, row);
@@ -379,7 +433,7 @@ void SignalPanel::select(const QString &address)
 {
     for (auto &row : rows) row.filter.setTraced(false);
     const auto row = rows.find(address);
-    if (landmarkSelected) landmarkSelected(row == rows.end() ? -1 : bodyLandmarkIndex(address));
+    if (landmarkSelected) landmarkSelected(row == rows.end() ? -1 : row->landmark);
     if (row == rows.end()) {
         selected.clear();
         filterPane->setCurrentIndex(0);

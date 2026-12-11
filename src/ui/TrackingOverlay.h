@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QRectF>
+#include <QSet>
 
 class QPainter;
 
@@ -12,6 +13,7 @@ struct TrackingOverlayOptions {
     int poseVisibility = 45;
     int strokeScale = 100;
     int pointScale = 100;
+    QSet<int> hiddenBodyLandmarks;
     bool handLabels = true;
     bool handConfidence = true;
 };
