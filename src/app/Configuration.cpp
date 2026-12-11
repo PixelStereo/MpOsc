@@ -136,16 +136,19 @@ QJsonObject snapshot(const QSettings &settings, const QString &projectFile = {})
             continue;
         }
         if (key.startsWith("draw/")) {
-            draw.insert(key.mid(4), settings.value(key).toBool());
+            if (!settings.value(key).toBool() && addressKey(key.mid(4))) draw.insert(key.mid(4), false);
             continue;
         }
         if (!key.startsWith("signals/")) continue;
         const auto path = key.mid(7, key.lastIndexOf('/') - 7);
         if (!addressKey(path) || signalObjects.contains(path)) continue;
         const auto prefix = "signals" + path + '/';
-        auto signal = section(settings, prefix, signalFields);
+        QJsonObject signal;
+        for (const auto &field : signalFields)
+            if (settings.value(prefix + field.name).toBool()) signal.insert(field.name, true);
         const auto filters = QJsonDocument::fromJson(settings.value(prefix + "filters").toString().toUtf8());
-        if (filters.object().value("filters").isArray()) signal.insert("filters", filters.object().value("filters"));
+        const auto stages = filters.object().value("filters").toArray();
+        if (!stages.isEmpty()) signal.insert("filters", stages);
         if (!signal.isEmpty()) signalObjects.insert(path, signal);
     }
     window.insert("collapsed", collapsed);
@@ -199,7 +202,7 @@ std::optional<QVariantMap> readSnapshot(const QJsonObject &root, QString &error)
             error = QStringLiteral("Invalid drawing setting for %1.").arg(i.key());
             return std::nullopt;
         }
-        settings.insert("draw" + i.key(), i.value().toBool());
+        if (!i.value().toBool()) settings.insert("draw" + i.key(), false);
     }
 
     const auto collapsed = window.value("collapsed");
@@ -225,6 +228,8 @@ std::optional<QVariantMap> readSnapshot(const QJsonObject &root, QString &error)
         const auto prefix = "signals" + i.key() + '/';
         const auto signal = i.value().toObject();
         if (!readSection(signal, prefix, signalFields, settings, error)) return std::nullopt;
+        for (const auto &field : signalFields)
+            if (!settings.value(prefix + field.name).toBool()) settings.remove(prefix + field.name);
         const auto filters = signal.value("filters");
         if (filters.isUndefined()) continue;
         if (!filters.isArray()) {
@@ -236,7 +241,8 @@ std::optional<QVariantMap> readSnapshot(const QJsonObject &root, QString &error)
                 error = QStringLiteral("Invalid filter stage for %1.").arg(i.key());
                 return std::nullopt;
             }
-        settings.insert(prefix + "filters", QString::fromUtf8(QJsonDocument(QJsonObject{{"filters", filters}}).toJson(QJsonDocument::Compact)));
+        if (!filters.toArray().isEmpty())
+            settings.insert(prefix + "filters", QString::fromUtf8(QJsonDocument(QJsonObject{{"filters", filters}}).toJson(QJsonDocument::Compact)));
     }
     const auto devices = root.value("devices").toObject();
     for (const auto *key : {"devices", "endpoints", "remembered_devices", "remembered_endpoints", "dmx_outputs"}) {

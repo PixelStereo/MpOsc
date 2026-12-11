@@ -349,7 +349,10 @@ bool SignalPanel::signalPinned(const QString &address) const
 void SignalPanel::setSignalSending(const QString &address, bool enabled)
 {
     if (signalSending(address) == enabled) return;
-    QSettings().setValue(settingsKey(address) + "/send", enabled);
+    QSettings settings;
+    const auto key = settingsKey(address) + "/send";
+    if (enabled) settings.setValue(key, true);
+    else settings.remove(key);
     auto row = rows.find(address);
     if (row != rows.end()) {
         row->sending = enabled;
@@ -364,7 +367,10 @@ void SignalPanel::setSignalSending(const QString &address, bool enabled)
 void SignalPanel::setSignalPinned(const QString &address, bool enabled)
 {
     if (signalPinned(address) == enabled) return;
-    QSettings().setValue(settingsKey(address) + "/pinned", enabled);
+    QSettings settings;
+    const auto key = settingsKey(address) + "/pinned";
+    if (enabled) settings.setValue(key, true);
+    else settings.remove(key);
     moveSignal(address, enabled);
     if (signalControlChanged) signalControlChanged(address + "/pin");
 }

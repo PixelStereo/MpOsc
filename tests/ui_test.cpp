@@ -279,6 +279,45 @@ private slots:
         QCOMPARE(settings.value("window/geometry").toByteArray(), QByteArray("local geometry"));
     }
 
+    void configurationSavesOnlyNonDefaultSignalSettings()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QSettings settings(directory.filePath("local.ini"), QSettings::IniFormat);
+        settings.setValue("signals/body/nose/x/send", false);
+        settings.setValue("signals/body/nose/x/pinned", false);
+        settings.setValue("signals/body/nose/x/filters", QStringLiteral(R"({"filters":[]})"));
+        settings.setValue("signals/body/nose/y/send", true);
+        settings.setValue("signals/body/nose/y/pinned", false);
+        settings.setValue("signals/body/nose/z/pinned", true);
+        settings.setValue("signals/face/position/x/filters", chainToText(invertChain("/face/position/x")));
+        settings.setValue("draw/body/nose", true);
+        settings.setValue("draw/face/position", false);
+
+        const auto path = directory.filePath("sparse.mposc");
+        QString error;
+        QVERIFY2(mposc::saveConfigurationFile(path, settings, error), qPrintable(error));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto json = QJsonDocument::fromJson(file.readAll()).object();
+        const auto savedSignals = json.value("signals").toObject();
+        QCOMPARE(savedSignals.size(), 3);
+        QVERIFY(!savedSignals.contains("/body/nose/x"));
+        QCOMPARE(savedSignals.value("/body/nose/y").toObject(), (QJsonObject{{"send", true}}));
+        QCOMPARE(savedSignals.value("/body/nose/z").toObject(), (QJsonObject{{"pinned", true}}));
+        QVERIFY(!savedSignals.value("/face/position/x").toObject().value("filters").toArray().isEmpty());
+        QCOMPARE(json.value("draw").toObject(), (QJsonObject{{"/face/position", false}}));
+
+        const auto restored = mposc::readConfigurationFile(path, error);
+        QVERIFY2(restored.has_value(), qPrintable(error));
+        QVERIFY(restored->value("signals/body/nose/y/send").toBool());
+        QVERIFY(restored->value("signals/body/nose/z/pinned").toBool());
+        QVERIFY(!restored->contains("signals/body/nose/x/send"));
+        QVERIFY(!restored->contains("draw/body/nose"));
+        QVERIFY(restored->contains("draw/face/position"));
+        QVERIFY(!restored->value("draw/face/position").toBool());
+    }
+
     void legacyConfigurationsStillOpenAndInvalidJsonIsRejected()
     {
         QTemporaryDir directory;
