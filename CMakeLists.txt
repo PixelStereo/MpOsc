@@ -6,7 +6,8 @@ file(WRITE "${CMAKE_BINARY_DIR}/application.json"
      "{\"name\":\"${MPOSC_APP_NAME}\",\"version\":\"${MPOSC_VERSION}\"}\n")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-find_package(Qt6 REQUIRED COMPONENTS Widgets Network Multimedia)
+# Qt's executable finalizer also needs to see pxs::oscclient's optional WebSockets target here.
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network Multimedia OPTIONAL_COMPONENTS WebSockets)
 # Shared Pixel Stereo code (the OSC codec), pinned as a submodule
 set(PXS_BUILD_TESTS OFF)
 option(PXS_CORE_BUILD_RTMIDI "Build the bundled native MIDI backend" ON)
