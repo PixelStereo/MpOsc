@@ -19,7 +19,7 @@ public:
 
     std::optional<QPointF> point(int index) const
     {
-        if (index >= points.size()) return {};
+        if (index < 0 || index >= points.size()) return {};
         if (index < visibility.size() && visibility.at(index).toDouble() < options.poseVisibility / 100.0) return {};
         const auto p = points.at(index).toArray();
         if (p.size() < 2 || !p.at(0).isDouble() || !p.at(1).isDouble()) return {};
@@ -146,5 +146,20 @@ void drawTrackingOverlay(QPainter &painter, const QRectF &area, const QJsonObjec
         if (hand.value("score").toDouble() < options.confidence / 100.0) continue;
         drawHand(painter, Landmarks(hand, area, mirror, options), hand, area, options);
     }
+    painter.restore();
+}
+
+void highlightBodyLandmark(QPainter &painter, const QRectF &area, const QJsonObject &result, bool mirror,
+                           const TrackingOverlayOptions &options, int index)
+{
+    const auto poses = result.value("pose").toArray();
+    if (poses.isEmpty()) return;
+    const auto point = Landmarks(poses.first().toObject(), area, mirror, options).point(index);
+    if (!point || !area.contains(*point)) return;
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setBrush(QColor("#ffe087"));
+    painter.setPen(QPen(ink, 2));
+    painter.drawEllipse(*point, 6, 6);
     painter.restore();
 }

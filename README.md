@@ -29,7 +29,7 @@ No suit, no sensors, no cloud: tracking runs on your machine.</p>
 2. Choose a video source. With OMT, Syphon or Spout, MpOsc connects to the first sender that delivers a frame; **Choose sender…** switches.
 3. Enter your OSC destinations, click the signals you want, turn on **Send OSC**.
 
-Hover anything to read what it does, at the bottom right.
+Hover anything to read what it does, at the bottom right. With body tracking enabled, hover a landmark signal such as **Left wrist · X** to highlight the joint in the preview when it is visible. Its OSC address is `/body/left/wrist/x`. Left and right refer to the tracked person.
 
 ## Filter any signal
 
@@ -51,7 +51,7 @@ MpOsc is an OSCQuery device like every other Pixel Stereo application: it announ
 | `/video/stop`, `/video/camera/start` | the source |
 | `/face/…`, `/hands/…`, `/body/…` | every signal MpOsc sends, listed so you know what to map |
 
-Writing an address does exactly what a click does.
+Writing a control address does exactly what a click does. Presence and gesture addresses show their current read-only state.
 
 ## Build from source
 

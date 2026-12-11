@@ -3,8 +3,27 @@
 #include <QJsonArray>
 #include <QtMath>
 #include <cmath>
+#include <array>
 
 namespace {
+// MediaPipe PoseLandmark order. The index is shared by the signal addresses and preview.
+constexpr std::array poseLandmarks{
+    "nose", "left/eye/inner", "left/eye", "left/eye/outer", "right/eye/inner", "right/eye", "right/eye/outer",
+    "left/ear", "right/ear", "left/mouth/corner", "right/mouth/corner", "left/shoulder", "right/shoulder",
+    "left/elbow", "right/elbow", "left/wrist", "right/wrist", "left/pinky", "right/pinky", "left/index",
+    "right/index", "left/thumb", "right/thumb", "left/hip", "right/hip", "left/knee", "right/knee",
+    "left/ankle", "right/ankle", "left/heel", "right/heel", "left/toe", "right/toe",
+};
+const auto posePrefix = QLatin1String("/body/");
+
+QStringView bodyLandmarkName(const QString &address)
+{
+    if (!address.startsWith(posePrefix) || address.size() <= posePrefix.size() + 2 ||
+        address.at(address.size() - 2) != '/' || !QStringLiteral("xyz").contains(address.back()))
+        return {};
+    return QStringView(address).sliced(posePrefix.size(), address.size() - posePrefix.size() - 2);
+}
+
 void addHeadRotation(const QJsonArray &matrix, QMap<QString, double> &values)
 {
     if (matrix.size() != 16) return;
@@ -31,6 +50,23 @@ void addHeadRotation(const QJsonArray &matrix, QMap<QString, double> &values)
     values["/face/head/pitch"] = qRadiansToDegrees(pitch);
     values["/face/head/roll"] = qRadiansToDegrees(roll);
 }
+}
+
+int bodyLandmarkIndex(const QString &address)
+{
+    const auto name = bodyLandmarkName(address);
+    if (name.isEmpty()) return -1;
+    for (size_t i = 0; i < poseLandmarks.size(); ++i)
+        if (name == QLatin1String(poseLandmarks[i])) return static_cast<int>(i);
+    return -1;
+}
+
+QString bodyLandmarkLabel(const QString &address)
+{
+    if (bodyLandmarkIndex(address) < 0) return {};
+    QString label = bodyLandmarkName(address).toString().replace('/', ' ');
+    label[0] = label[0].toUpper();
+    return label + QStringLiteral(" · ") + address.back().toUpper();
 }
 
 QMap<QString, double> signalsFor(const QJsonObject &frame)
@@ -76,10 +112,11 @@ QMap<QString, double> signalsFor(const QJsonObject &frame)
     if (frame.contains("pose")) values["/body/present"] = !poses.isEmpty();
     if (!poses.isEmpty()) {
         const auto points = poses.first().toObject().value("points").toArray();
-        for (int i = 0; i < points.size(); ++i) {
+        for (int i = 0; i < points.size() && i < int(poseLandmarks.size()); ++i) {
             const auto point = points.at(i).toArray();
             for (int axis = 0; axis < point.size() && axis < 3; ++axis)
-                values[QString("/body/landmark/%1/%2").arg(i).arg("xyz"[axis])] = point.at(axis).toDouble();
+                if (point.at(axis).isDouble())
+                    values[posePrefix + QLatin1String(poseLandmarks[i]) + '/' + QLatin1Char("xyz"[axis])] = point.at(axis).toDouble();
         }
     }
     return values;

@@ -6,6 +6,8 @@
 #include "SignalPanel.h"
 #include <pxs/devicemanager/DmxPage.h>
 #include "Theme.h"
+#include "VideoPreview.h"
+#include "Signals.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -19,6 +21,7 @@
 #include <QMimeData>
 #include <QListWidget>
 #include <QTimer>
+#include <QTemporaryDir>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QToolButton>
@@ -55,6 +58,114 @@ private slots:
     }
 
     void init() { QSettings().clear(); } // each test starts without the filters the last one saved
+
+    void aNamedLandmarkHighlightsTheSamePointInTheMirroredPreview()
+    {
+        QJsonArray points;
+        for (int i = 0; i < 15; ++i) points.append(QJsonArray());
+        points.append(QJsonArray{0.25, 0.50, -0.25}); // the left wrist
+        const QJsonObject pose{{"pose", QJsonArray{QJsonObject{{"points", points}}}}};
+        const auto values = signalsFor(pose);
+        const QString address = QStringLiteral("/body/left/wrist/x");
+        QVERIFY(!values.contains("/body/landmark/15/x"));
+        QVERIFY(values.contains(address));
+        QCOMPARE(values.value(address), 0.25);
+
+        VideoPreview preview;
+        preview.resize(100, 100);
+        preview.mirror = true;
+        preview.showLandmarks = false;
+        QImage source(100, 100, QImage::Format_RGB32);
+        source.fill(Qt::black);
+        preview.showFrame(source, pose, QRectF(0.1, 0.2, 0.4, 0.4));
+
+        SignalPanel panel;
+        panel.setLandmarkHovered([&](int index) { preview.highlightLandmark(index); });
+        panel.resize(700, 500);
+        panel.show();
+        panel.update(pose, {}, false);
+        panel.setFilter("Left wrist");
+        QTreeWidget *bodyTable = nullptr;
+        QTreeWidgetItem *row = nullptr;
+        for (auto *table : panel.findChildren<QTreeWidget *>())
+            for (QTreeWidgetItemIterator it(table); *it; ++it)
+                if ((*it)->data(0, Qt::UserRole).toString() == address) {
+                    bodyTable = table;
+                    row = *it;
+                }
+        QVERIFY(row && !row->isHidden());
+        QCOMPARE(row->data(0, Qt::AccessibleTextRole).toString(), QStringLiteral("Left wrist · X"));
+        const auto position = bodyTable->visualItemRect(row).center();
+        QMouseEvent move(QEvent::MouseMove, position, bodyTable->viewport()->mapToGlobal(position),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(bodyTable->viewport(), &move);
+
+        QImage rendered(100, 100, QImage::Format_RGB32);
+        preview.render(&rendered);
+        QCOMPARE(rendered.pixelColor(80, 40), QColor("#ffe087"));
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(bodyTable->viewport(), &leave);
+        preview.render(&rendered);
+        QCOMPARE(rendered.pixelColor(80, 40), QColor(Qt::black));
+    }
+
+    void aPresetRestoresFiltersByAnatomicalOscAddress()
+    {
+        const QString address = QStringLiteral("/body/left/wrist/x");
+        const QString key = QStringLiteral("signals/body/left/wrist/x/filters");
+        QJsonArray points;
+        for (int i = 0; i < 15; ++i) points.append(QJsonArray());
+        points.append(QJsonArray{0.25, 0.50, -0.25});
+        const QJsonObject pose{{"pose", QJsonArray{QJsonObject{{"points", points}}}}};
+        {
+            SignalPanel panel;
+            panel.update(pose, {}, false);
+            panel.setChainOf(address, invertChain(address));
+        }
+        const auto filters = QSettings().value(key);
+        QVERIFY(!filters.toString().isEmpty());
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QSettings preset(directory.filePath("wrist.mposc"), QSettings::IniFormat);
+        preset.setValue(key, filters);
+        preset.setValue("signals/body/landmark/15/x/filters", filters);
+        preset.sync();
+        QSettings().remove("signals");
+
+        SignalPanel restored;
+        restored.restoreRows(preset);
+        QCOMPARE(chainToText(restored.chainOf(address)), filters.toString());
+        QVERIFY(restored.chainOf("/body/landmark/15/x").empty());
+        double value = -1;
+        restored.setSignalFired([&](const QString &path, const QVariant &sample) {
+            if (path == address) value = sample.toDouble();
+        });
+        restored.update(pose, {}, false);
+        QCOMPARE(value, 0.75);
+    }
+
+    void stoppingTrackingClearsPresenceOnceOnBothOutputs()
+    {
+        QUdpSocket receiver;
+        QVERIFY(receiver.bind(QHostAddress::LocalHost, 0));
+        const auto target = QString("127.0.0.1:%1").arg(receiver.localPort());
+        QSettings().setValue("signals/face/present/send", true);
+        SignalPanel panel;
+        QList<bool> state;
+        panel.setSignalFired([&](const QString &address, const QVariant &value) {
+            if (address == "/face/present") state.append(value.toBool());
+        });
+        panel.update(frame(0.5), target, true);
+        panel.clearTracking(target, true);
+        panel.clearTracking(target, true);
+        QCOMPARE(state, (QList<bool>{true, false}));
+        QTRY_VERIFY(receiver.hasPendingDatagrams());
+        QCOMPARE(receiver.receiveDatagram().data(), osc::encode({"/face/present", "T", {}}));
+        QTRY_VERIFY(receiver.hasPendingDatagrams());
+        QCOMPARE(receiver.receiveDatagram().data(), osc::encode({"/face/present", "F", {}}));
+        QVERIFY(!receiver.hasPendingDatagrams());
+    }
 
     void theTraceEndsWhereTheChainEnds()
     {

@@ -362,10 +362,18 @@ public:
         layout->addLayout(statusBar);
         HoverHints::install(hint);
         connect(&video, &VideoInput::frameReady, this, [this](const QImage &frame) { receiveFrame(frame); });
-        connect(&video, &VideoInput::errorOccurred, this, [this](const QString &error) { status->setText(error); });
+        connect(&video, &VideoInput::errorOccurred, this, [this](const QString &error) {
+            ++sourceGeneration;
+            active = false;
+            latest = {};
+            clearTracking();
+            status->setText(error);
+        });
         connect(&video, &VideoInput::sourceReset, this, [this] {
             ++sourceGeneration;
+            active = false;
             latest = {};
+            clearTracking();
         });
         auto openCamera = [this] {
             stopSource();
@@ -411,6 +419,14 @@ public:
             analysisStatus = text;
             telemetry->setText(text);
             telemetry->setToolTip(details);
+        });
+        connect(&mediapipe, &MediaPipeClient::trackingLost, this, [this] {
+            clearTracking();
+            if (!active && latest.isNull()) return;
+            active = false;
+            const auto &frame = latest.isNull() ? submittedSource : latest;
+            showFrame(frame);
+            publishFrame(frame, {}, {});
         });
         connect(&mediapipe, &MediaPipeClient::resultReady, this, [this](const QJsonObject &result) {
             if (!active) return;
@@ -465,22 +481,41 @@ public:
             submittedMask = trackingMask();
             submittedOptions = detectionOptions.packet();
             submittedGeneration = sourceGeneration;
-            QByteArray packet = QByteArray::number(submitted.width()) + ' ' + QByteArray::number(submitted.height()) +
-                                ' ' + QByteArray::number(submittedMask) + ' ' + submittedOptions +
-                                ' ' + QByteArray::number(submittedGeneration) + '\n';
-            packet.reserve(packet.size() + int(submitted.sizeInBytes()));
-            packet.append(reinterpret_cast<const char *>(submitted.constBits()), submitted.sizeInBytes());
+            const QByteArray header = QByteArray::number(submitted.width()) + ' ' + QByteArray::number(submitted.height()) +
+                                      ' ' + QByteArray::number(submittedMask) + ' ' + submittedOptions +
+                                      ' ' + QByteArray::number(submittedGeneration);
             active = true;
-            mediapipe.send(packet);
+            mediapipe.send(header, submitted);
         });
         signalPanel->setFilter(settings.value("window/search").toString());
         // The signals are listed in the namespace (what MpOsc sends, to the destinations it has itself) before the rows
         // saved in the settings are made
         signalPanel->setSignalKnown([this](const QString &address) {
             const std::string path = pxs::convert::toUtf8(address);
-            if (!tree.find(path)) tree.addSignal(path, pxs::convert::toUtf8(signalTypeTag(signalType(address))), "A tracking signal MpOsc sends to its destinations");
+            if (tree.find(path)) return;
+            const auto type = signalType(address);
+            if (type == SignalType::Bool) {
+                auto &node = tree.add(path);
+                node.type = "T";
+                node.access = 1;
+                node.description = "Current tracking state";
+                node.get = [this, address] { return pxs::core::ValueList{pxs::core::Value(trackingSwitches.value(address))}; };
+            } else {
+                tree.addSignal(path, pxs::convert::toUtf8(signalTypeTag(type)), "A tracking signal MpOsc sends to its destinations");
+            }
         });
-        signalPanel->setSignalFired([this](const QString &address, const QVariant &value) { tree.fire(pxs::convert::toUtf8(address), {pxs::convert::toValue(value)}); });
+        signalPanel->setSignalFired([this](const QString &address, const QVariant &value) {
+            const auto path = pxs::convert::toUtf8(address);
+            if (signalType(address) == SignalType::Bool) {
+                const bool on = value.toBool();
+                if (trackingSwitches.contains(address) && trackingSwitches.value(address) == on) return;
+                trackingSwitches.insert(address, on);
+                tree.changed(path);
+            } else {
+                tree.fire(path, {pxs::convert::toValue(value)});
+            }
+        });
+        signalPanel->setLandmarkHovered([this](int index) { picture->highlightLandmark(index); });
         signalPanel->restoreRows(settings);
         exposeControls(settings);
         selectInputMode(settings.value("video/inputMode", "camera").toString());
@@ -522,6 +557,7 @@ public:
         stopSource();
         mediapipe.shutdown();
         service.reset();
+        signalPanel->setLandmarkHovered({});
         // Bound widgets unregister their observers when destroyed, while the tree is still alive.
         qDeleteAll(findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
     }
@@ -665,6 +701,7 @@ private:
 
     static bool configurationKey(const QString &key)
     {
+        if (key.startsWith("signals/body/landmark/")) return false;
         return key == "destinations" || key.startsWith("signals/") || key.startsWith("video/") ||
                key.startsWith("window/") || key.startsWith("osc/") || key.startsWith("devices/");
     }
@@ -1050,7 +1087,12 @@ private:
         inferenceFrames = 0;
         ++sourceGeneration;
         picture->showFrame({});
-        signalPanel->resetValues();
+        clearTracking();
+    }
+
+    void clearTracking()
+    {
+        signalPanel->clearTracking(destinations->text(), send->isChecked());
     }
 
     void showFrame(const QImage &image)
@@ -1074,6 +1116,7 @@ private:
     QLineEdit *destinations;
     SignalPanel *signalPanel;
     QPushButton *send, *previewMirror, *previewLandmarks, *stopButton, *startCameraButton;
+    QMap<QString, bool> trackingSwitches;
     pxs::core::tree::Tree tree;
     std::unique_ptr<pxs::OscService> service;
     QButtonGroup *inputModes;
