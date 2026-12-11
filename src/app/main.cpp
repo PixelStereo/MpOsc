@@ -271,16 +271,6 @@ public:
             updateSizeLabel();
         });
 
-        auto *oscBar = new QHBoxLayout;
-        destinations = new QLineEdit(settings.value("destinations", "127.0.0.1:5000").toString());
-        destinations->setPlaceholderText("127.0.0.1:5000 10.0.0.2:9999");
-        send = new QPushButton("Send outputs");
-        styleToggle(send);
-        send->setChecked(settings.value("osc/send", false).toBool());
-        oscBar->addWidget(new QLabel("Destinations"));
-        oscBar->addWidget(destinations, 1);
-        oscBar->addWidget(send);
-        layout->addLayout(oscBar);
         split = new QSplitter;
         picture = new VideoPreview;
         const QRectF fullFrame(0, 0, 1, 1);
@@ -409,12 +399,6 @@ public:
             if (video.source() == VideoInput::Source::Camera) startCamera->click();
         });
         connect(stop, &QPushButton::clicked, this, [this] { stopSource(); });
-        connect(destinations, &QLineEdit::editingFinished, this, [this] {
-            QSettings().setValue("destinations", destinations->text());
-            signalPanel->resetSent();
-        });
-        connect(send, &QPushButton::toggled, this, [this](bool on) { signalPanel->setSending(on); });
-        signalPanel->setSending(send->isChecked());
         connect(&mediapipe, &MediaPipeClient::statusChanged, this, [this](const QString &text, const QString &details) {
             analysisStatus = text;
             telemetry->setText(text);
@@ -439,7 +423,7 @@ public:
             picture->showFrame(submittedSource, current ? result : QJsonObject(), region);
             if (current) {
                 updateTelemetry(result);
-                status->setText(signalPanel->update(result, destinations->text(), send->isChecked()));
+                status->setText(signalPanel->update(result));
                 publishFrame(submittedSource, submittedRoi, result);
             }
         });
@@ -545,8 +529,6 @@ public:
         settings.setValue("overlay/hands", landmarkHands->currentIndex());
         settings.setValue("overlay/handLabels", landmarkLabels->isChecked());
         settings.setValue("overlay/handConfidence", landmarkConfidence->isChecked());
-        settings.setValue("osc/send", send->isChecked());
-        settings.setValue("destinations", destinations->text());
     }
 
     ~Window() override
@@ -666,8 +648,6 @@ private:
     // going through its own widget, so that writing it from outside does what a click does
     void exposeControls(const QSettings &settings)
     {
-        pxs::bindToggle(tree, "/osc/send", send, "Send the enabled signals to their selected outputs");
-        pxs::bindText(tree, "/osc/destinations", destinations, "host:port entries separated by spaces");
         pxs::bindNumber(tree, "/detection/confidence", minDetection, "Confidence needed to acquire a new subject");
         pxs::bindNumber(tree, "/detection/tracking", minTracking, "Confidence needed to keep tracking between frames");
         pxs::bindNumber(tree, "/detection/hands", maxHands, "Maximum simultaneous hand detections");
@@ -701,8 +681,10 @@ private:
 
     static bool configurationKey(const QString &key)
     {
-        if (key.startsWith("signals/body/landmark/")) return false;
-        return key == "destinations" || key.startsWith("signals/") || key.startsWith("video/") ||
+        if (key == "osc/send" || key == "devices/defaultOscOutput" || key.startsWith("signals/body/landmark/")) return false;
+        if (key.startsWith("signals/") &&
+            (key.endsWith("/routes") || key.endsWith("/targetDevice") || key.endsWith("/targetPath"))) return false;
+        return key.startsWith("signals/") || key.startsWith("video/") ||
                key.startsWith("window/") || key.startsWith("osc/") || key.startsWith("devices/");
     }
 
@@ -854,7 +836,7 @@ private:
         }
         stopSource();
         QSettings local;
-        for (const auto &group : {"signals", "video", "window", "osc", "destinations", "devices"}) local.remove(group);
+        for (const auto &group : {"signals", "video", "window", "osc", "devices"}) local.remove(group);
         for (const auto &key : snapshot.allKeys()) {
             if (configurationKey(key)) local.setValue(key, snapshot.value(key));
         }
@@ -877,8 +859,6 @@ private:
         const QRectF fullFrame(0, 0, 1, 1);
         const auto selection = local.value("video/roi", fullFrame).toRectF().intersected(fullFrame);
         picture->roi = selection.isEmpty() ? fullFrame : selection;
-        destinations->setText(local.value("destinations", "127.0.0.1:5000").toString());
-        send->setChecked(local.value("osc/send", false).toBool());
         signalPanel->setFilter(local.value("window/search").toString());
         previewMirror->setChecked(local.value("window/mirror", false).toBool());
         previewLandmarks->setChecked(local.value("window/landmarks", true).toBool());
@@ -1092,7 +1072,7 @@ private:
 
     void clearTracking()
     {
-        signalPanel->clearTracking(destinations->text(), send->isChecked());
+        signalPanel->clearTracking();
     }
 
     void showFrame(const QImage &image)
@@ -1113,9 +1093,8 @@ private:
     QSize sourceSize, analysedSize;
     QComboBox *analysisSize, *cameraQuality;
     int analysisEdge = 640;
-    QLineEdit *destinations;
     SignalPanel *signalPanel;
-    QPushButton *send, *previewMirror, *previewLandmarks, *stopButton, *startCameraButton;
+    QPushButton *previewMirror, *previewLandmarks, *stopButton, *startCameraButton;
     QMap<QString, bool> trackingSwitches;
     pxs::core::tree::Tree tree;
     std::unique_ptr<pxs::OscService> service;

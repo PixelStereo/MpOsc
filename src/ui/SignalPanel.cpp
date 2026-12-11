@@ -1,16 +1,12 @@
 #include "SignalPanel.h"
 
-#include "Destinations.h"
-#include "OscCodec.h"
+#include <pxs/Convert.h>
 #include "SignalMeter.h"
-#include <pxs/DeviceTargetMenu.h>
 #include <pxs/DeviceManagerWindow.h>
 #include <pxs/devicemanager/Context.h>
-#include <pxs/devicemanager/DmxPage.h>
 #include <pxs/devicemanager/Manager.h>
 #include <pxs/devicemanager/Pages.h>
 #include <pxs/devicemanager/RailIcons.h>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include "HoverHints.h"
 #include "SignalWidgets.h"
@@ -55,16 +51,11 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     : QWidget(parent), devices(deviceName)
 {
     restoreDevices(QSettings());
-    // The panel sends the DMX itself: the devices show the state of their outputs and know its frames when they come back
-    devices.setDmxSender(&dmx);
-    devices.setDmxStateSource([this](quint64 id) { return dmx.state(id); });
-    connect(&devices, &pxs::devices::Devices::changed, this, &SignalPanel::saveDevices);
-    connect(&devices, &pxs::devices::Devices::outputsChanged, this, [this] {
+    connect(&devices, &pxs::devices::Devices::changed, this, [this] {
+        if (restoringDevices) return;
+        refreshOscOutputs();
         saveDevices();
-        submitDmx();
     });
-    connect(&devices, &pxs::devices::Devices::dmxChanged, this, &SignalPanel::submitDmx);
-    devices.startDiscovery();
 
     auto *controls = new QVBoxLayout(this);
     search = new QLineEdit;
@@ -126,8 +117,6 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
             const auto position = view->viewport()->mapToGlobal(point);
             if (!item->parent() && item->childCount() > 0 && view == table)
                 familyMenu(address, position);
-            else if (rows.contains(address))
-                signalTargetMenu(address, position);
         });
         return view;
     };
@@ -172,23 +161,9 @@ FilterChain SignalPanel::chainOf(const QString &address) const
     return row == rows.cend() ? FilterChain{} : row->filter.chain();
 }
 
-void SignalPanel::setSending(bool enabled)
+void SignalPanel::clearTracking()
 {
-    sending = enabled;
-    for (auto &row : rows) {
-        row.sent = row.deviceSent = false;
-        row.meter->setEnabled(sending && row.send->isChecked());
-    }
-}
-
-void SignalPanel::resetSent()
-{
-    for (auto &row : rows) row.sent = row.deviceSent = false;
-}
-
-void SignalPanel::clearTracking(const QString &destinations, bool sendEnabled)
-{
-    update({}, destinations, sendEnabled);
+    update({});
     clock.restart();
 }
 
@@ -367,8 +342,6 @@ void SignalPanel::buildItem(const QString &address, Row &row)
 
     auto *send = new QCheckBox;
     send->setAccessibleName("Send " + address);
-    send->setToolTip(row.device ? QStringLiteral("Send to %1 › %2").arg(devices.nameOf(row.device), row.target)
-                                : QStringLiteral("Send to the OSC destinations. Right-click the signal to choose a device."));
     send->setChecked(QSettings().value(key + "/send", false).toBool());
     auto *sendCell = new QWidget;
     auto *sendLayout = new QHBoxLayout(sendCell);
@@ -376,13 +349,14 @@ void SignalPanel::buildItem(const QString &address, Row &row)
     sendLayout->addWidget(send, 0, Qt::AlignCenter);
     view->setItemWidget(item, 2, sendCell);
     row.send = send;
+    send->setToolTip(QStringLiteral("Send this signal to all OSC outputs configured in Devices."));
     QWidget *hoverWidgets[] = {nameCell, pin, meter, sendCell, send};
     for (auto *widget : hoverWidgets) watchHover(widget);
-    meter->setEnabled(sending && send->isChecked());
+    meter->setEnabled(send->isChecked());
     connect(send, &QCheckBox::toggled, this, [this, address, key](bool enabled) {
         auto &r = rows[address];
-        r.sent = r.deviceSent = false;
-        r.meter->setEnabled(sending && enabled);
+        if (!enabled && !r.sentTo.isEmpty()) sendOsc(address, r, 0, false);
+        r.meter->setEnabled(enabled);
         QSettings().setValue(key + "/send", enabled);
     });
     showBadge(row);
@@ -394,8 +368,6 @@ SignalPanel::Row SignalPanel::makeRow(const QString &address, const QSettings &s
     if (signalKnown) signalKnown(address);
     const auto key = settingsKey(address);
     Row row;
-    row.device = settings.value(key + "/targetDevice").toULongLong();
-    row.target = settings.value(key + "/targetPath").toString();
     row.pinned = settings.value(key + "/pinned", false).toBool();
     row.filter.setChain(chainFromText(settings.value(key + "/filters").toString()));
     buildItem(address, row);
@@ -489,22 +461,17 @@ SignalPanel::~SignalPanel() { closeDeviceManager(); }
 
 void SignalPanel::saveDevices()
 {
-    QSettings().setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
+    if (!restoringDevices)
+        QSettings().setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
 }
 
 void SignalPanel::restoreDevices(const QSettings &settings)
 {
     closeDeviceManager(); // its undo history is that of the devices as they were
+    restoringDevices = true;
     devices.fromJson(QJsonDocument::fromJson(settings.value("devices/registry").toByteArray()).object());
-    updateDeviceReferences();
-    submitDmx();
-}
-
-void SignalPanel::submitDmx()
-{
-    const auto &outputs = devices.dmxOutputs();
-    dmx.follow(outputs);
-    dmx.submit(pxs::dmx::toWire(devices.dmxUniverses(), outputs));
+    restoringDevices = false;
+    refreshOscOutputs();
 }
 
 void SignalPanel::showDevices()
@@ -520,115 +487,68 @@ void SignalPanel::closeDeviceManager()
     deviceContext.reset();
 }
 
-// The Device Manager of every PixelStereo application: the addresses (OSC, OSCQuery, MIDI) and the DMX outputs the devices keep.
-// The panel sends its own DMX, so the DMX page has no sender: its grid only shows the network.
 void SignalPanel::buildDeviceManager()
 {
     namespace dm = pxs::devicemanager;
-    namespace icons = pxs::devicemanager::railicons;
-    using dm::Kind;
-    // The application's name without its version: it names the DMX source of a new output
     deviceContext = std::make_unique<dm::Context>(devices, QStringLiteral("MpOsc"));
     auto *manager = new dm::Manager(*deviceContext);
-    const auto count = [this](Kind kind) {
-        return [this, kind] {
-            int n = 0;
-            for (const auto *device : devices.all()) n += device->kind == kind;
-            return n;
-        };
-    };
-    const auto online = [this](Kind kind) {
-        return [this, kind] {
-            for (const auto *device : devices.all()) {
-                if (device->kind != kind) continue;
-                if (devices.online(device->id)) return true;
-                for (const auto &patch : device->patches)
-                    if (devices.patchOnline(patch)) return true;
-            }
+    const int page = manager->addPage({
+        QStringLiteral("OSC"), QStringLiteral("Receivers for enabled signals"), dm::railicons::osc,
+        new dm::OscPage(*deviceContext), dm::Kind::Osc, QStringLiteral("Nothing is sent to OSC devices."),
+        [this] {
+            int count = 0;
+            for (const auto *device : devices.all()) count += device->kind == dm::Kind::Osc;
+            return count;
+        },
+        [this] {
+            for (const auto id : oscOutputs)
+                if (devices.online(id)) return true;
             return false;
-        };
-    };
-    manager->addPage({QStringLiteral("OSC"), QStringLiteral("Receivers to send messages to"), icons::osc,
-                      new dm::OscPage(*deviceContext), Kind::Osc, QStringLiteral("Nothing is sent to an OSC device."),
-                      count(Kind::Osc), online(Kind::Osc)});
-    manager->addPage({QStringLiteral("OSCQuery"), QStringLiteral("Servers found on the network, their values and controls"),
-                      icons::oscquery, new dm::OscQueryPage(*deviceContext), Kind::OscQuery,
-                      QStringLiteral("The trees of the servers are not shown, and nothing is written to them."),
-                      count(Kind::OscQuery), online(Kind::OscQuery)});
-    manager->addPage({QStringLiteral("MIDI"), QStringLiteral("Devices, the ports they are on, and what comes in"), icons::midi,
-                      new dm::MidiPage(*deviceContext), Kind::Midi,
-                      QStringLiteral("Nothing is sent to MIDI and no input is heard. The ports stay declared."),
-                      count(Kind::Midi), online(Kind::Midi)});
-    // The two inputs (Art-Net, sACN) are the machine's, not the configuration's, and off until they are switched on
-    auto *dmxPage = new dm::DmxPage(*deviceContext);
-    QList<dm::DmxInput> inputs{dm::DmxInput::fromJson({}, false), dm::DmxInput::fromJson({}, true)};
-    for (auto &input : inputs) input.enabled = false;
-    const auto saved = QJsonDocument::fromJson(QSettings().value("deviceManager/dmxInputs").toByteArray()).array();
-    if (saved.size() == 2)
-        inputs = {dm::DmxInput::fromJson(saved.at(0).toObject(), false), dm::DmxInput::fromJson(saved.at(1).toObject(), true)};
-    dmxPage->setInputs(inputs);
-    connect(dmxPage, &dm::DmxPage::inputsEdited, this, [dmxPage] {
-        QJsonArray list;
-        for (const auto &input : dmxPage->inputs()) list.append(input.toJson());
-        QSettings().setValue("deviceManager/dmxInputs", QJsonDocument(list).toJson(QJsonDocument::Compact));
+        }
     });
-    manager->addPage({QStringLiteral("DMX"), QStringLiteral("Art-Net and sACN outputs and inputs, and the network monitor"),
-                      icons::dmx, dmxPage, std::nullopt, QString(), // the panel sends its own DMX: the rail cannot mute it
-                      [this] { return int(devices.dmxOutputs().size()); },
-                      [this] {
-                          for (const auto &output : devices.dmxOutputs())
-                              if (output.enabled) return true;
-                          return false;
-                      }});
-    manager->showPage(0);
+    manager->showPage(page);
     deviceWindow = new pxs::devices::DeviceManagerWindow(this, manager);
 }
 
-void SignalPanel::updateDeviceReferences()
+void SignalPanel::refreshOscOutputs()
 {
-    QSettings settings;
-    settings.beginGroup(QStringLiteral("signals"));
-    std::set<quint64> referenced;
-    for (const auto &key : settings.allKeys()) {
-        if (!key.endsWith(QLatin1String("/targetDevice"))) continue;
-        const quint64 id = settings.value(key).toULongLong();
-        if (id) referenced.insert(id);
+    using namespace pxs::devices;
+    oscOutputs.clear();
+    for (const auto *device : devices.all()) {
+        if (device->kind != Kind::Osc) continue;
+        const auto &patches = device->patches;
+        if (std::any_of(patches.begin(), patches.end(), [](const Patch &patch) { return patch.direction == Direction::Out; }))
+            oscOutputs.insert(device->id);
     }
-    devices.setReferencedDevices(std::move(referenced));
+    for (auto &row : rows) row.sentTo.intersect(oscOutputs);
 }
 
-void SignalPanel::signalTargetMenu(const QString &address, const QPoint &position)
+std::pair<int, int> SignalPanel::sendOsc(const QString &address, Row &row, double value, bool available)
 {
-    QMenu menu;
-    const auto choose = [this, address](quint64 id, const QString &path) {
-        auto it = rows.find(address);
-        if (it == rows.end()) return;
-        it->device = id;
-        it->target = path;
-        it->sent = it->deviceSent = false;
-        it->send->setToolTip(id ? QStringLiteral("Send to %1 › %2").arg(devices.nameOf(id), path)
-                                : QStringLiteral("Send to the OSC destinations. Right-click the signal to choose a device."));
-        QSettings settings;
-        const auto key = settingsKey(address);
-        settings.setValue(key + "/targetDevice", id);
-        settings.setValue(key + "/targetPath", path);
-        updateDeviceReferences();
-    };
-    const auto &row = rows.value(address);
-    auto *osc = menu.addAction(QStringLiteral("OSC destinations"), this, [choose] { choose(0, {}); });
-    osc->setCheckable(true);
-    osc->setChecked(!row.device);
-    pxs::devices::addDeviceTargets(menu.addMenu(QStringLiteral("Devices")), devices, this,
-        [choose](quint64 id, const ParamInfo &p) { choose(id, p.path); }, row.device, row.target);
-    menu.exec(position);
+    if (devices.mute().muted(pxs::devices::Kind::Osc)) return {};
+    const auto type = signalType(address);
+    const auto sample = type == SignalType::Float ? pxs::core::Value(static_cast<float>(value))
+                                                  : pxs::convert::toValue(signalValue(type, value));
+    const std::vector<pxs::core::Value> args{sample};
+    const auto &targets = available ? oscOutputs : row.sentTo;
+    int sent = 0, errors = 0;
+    QSet<quint64> released;
+    for (const auto id : targets) {
+        if (devices.sendEvent(id, address, args)) {
+            ++sent;
+            if (available) row.sentTo.insert(id);
+            else released.insert(id);
+        } else {
+            ++errors;
+        }
+    }
+    row.sentTo.subtract(released);
+    return {sent, errors};
 }
 
-QString SignalPanel::update(const QJsonObject &frame, const QString &destinations, bool sendEnabled)
+QString SignalPanel::update(const QJsonObject &frame)
 {
     const auto values = signalsFor(frame);
-    QList<Destination> targets;
-    const bool valid = parseDestinations(destinations, targets);
-    const bool armed = sendEnabled && valid;
     const double dt = std::clamp(clock.restart() / 1000.0, .001, .5);
     bool added = false;
     for (auto i = values.begin(); i != values.end(); ++i)
@@ -637,7 +557,8 @@ QString SignalPanel::update(const QJsonObject &frame, const QString &destination
             added = true;
         }
     if (added) applyQuery();
-    int messages = 0, deviceWrites = 0, errors = 0;
+    int deviceWrites = 0, errors = 0;
+    bool activeOscSignals = false;
     for (auto i = rows.begin(); i != rows.end(); ++i) {
         const auto &address = i.key();
         const bool available = values.contains(address);
@@ -665,42 +586,19 @@ QString SignalPanel::update(const QJsonObject &frame, const QString &destination
             editor->setTrace(available, available ? values.value(address) : 0.0, i->filter.afterEach());
         if (signalFired && (available || (lost && type == SignalType::Bool)))
             signalFired(address, signalValue(type, output));
-        if (i->device) {
-            if (!sendEnabled || !i->send->isChecked()) {
-                i->deviceSent = false;
-            } else if (available || i->deviceSent) {
-                if (devices.send(i->device, i->target, available ? output : 0)) {
-                    i->deviceSent = available;
-                    ++deviceWrites;
-                } else {
-                    ++errors;
-                }
-            }
-            continue;
-        }
-        if (!armed || !i->send->isChecked()) { i->sent = false; continue; }
-        if (!available && !i->sent) continue;
-        // A signal that is gone is told once as 0 (off)
-        const double outgoing = available ? output : 0;
-        osc::Message message;
-        switch (type) {
-        case SignalType::Bool: message = {address, outgoing >= 0.5 ? "T" : "F", {}}; break;
-        case SignalType::Int: message = {address, "i", {int(std::lround(outgoing))}}; break;
-        case SignalType::Float: message = {address, "f", {outgoing}}; break;
-        }
-        const auto packet = osc::encode(message);
-        bool delivered = true;
-        for (const auto &target : targets) {
-            if (udp.writeDatagram(packet, target.ip, target.port) < 0) { ++errors; delivered = false; }
-            else ++messages;
-        }
-        if (delivered) i->sent = available;
+        const bool sendValue = available && i->send->isChecked();
+        activeOscSignals |= sendValue;
+        if (!sendValue && i->sentTo.isEmpty()) continue;
+        const auto [sent, failed] = sendOsc(address, i.value(), sendValue ? output : 0, sendValue);
+        deviceWrites += sent;
+        errors += failed;
     }
-    QString label = sendEnabled && !valid ? "Invalid OSC destination" :
-                    QString("%1 live signals · %2 OSC datagrams").arg(values.size()).arg(messages);
+    QString label = QStringLiteral("%1 live signals").arg(values.size());
     for (const auto &key : frame.keys())
         if (key == "error" || key.endsWith("_error")) label += " · " + frame.value(key).toString();
-    if (deviceWrites) label += QStringLiteral(" · %1 device signals").arg(deviceWrites);
+    if (activeOscSignals && oscOutputs.isEmpty()) label += QStringLiteral(" · No OSC output configured");
+    else if (activeOscSignals && devices.mute().muted(pxs::devices::Kind::Osc)) label += QStringLiteral(" · OSC muted");
+    if (deviceWrites) label += QStringLiteral(" · %1 OSC sends").arg(deviceWrites);
     if (errors) label += QString(" · %1 send errors").arg(errors);
     return label;
 }

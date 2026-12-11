@@ -4,7 +4,8 @@
 #include "OscCodec.h"
 #include "SignalFilters.h"
 #include "SignalPanel.h"
-#include <pxs/devicemanager/DmxPage.h>
+#include <pxs/devicemanager/Manager.h>
+#include <pxs/devicemanager/Pages.h>
 #include "Theme.h"
 #include "VideoPreview.h"
 #include "Signals.h"
@@ -62,7 +63,7 @@ private slots:
     void aSignalShowsItsPinBeforeItHasBeenPinned()
     {
         SignalPanel panel;
-        panel.update(frame(0.5), {}, false);
+        panel.update(frame(0.5));
 
         auto *pin = panel.findChild<QToolButton *>("signalPin");
         QVERIFY(pin);
@@ -83,6 +84,17 @@ private slots:
         QVERIFY(pin->isChecked());
         QVERIFY(!pin->icon().isNull());
         QVERIFY(pin->icon().cacheKey() != unpinned);
+    }
+
+    void theDeviceManagerShowsOnlyOsc()
+    {
+        SignalPanel panel;
+        panel.showDevices();
+        auto *manager = panel.findChild<pxs::devicemanager::Manager *>();
+        QVERIFY(manager);
+        QCOMPARE(manager->pageCount(), 1);
+        QVERIFY(qobject_cast<pxs::devicemanager::OscPage *>(manager->page(0)));
+        QVERIFY(!QSettings().contains("devices/registry"));
     }
 
     void aNamedLandmarkHighlightsTheSamePointInTheMirroredPreview()
@@ -109,7 +121,7 @@ private slots:
         panel.setLandmarkHovered([&](int index) { preview.highlightLandmark(index); });
         panel.resize(700, 500);
         panel.show();
-        panel.update(pose, {}, false);
+        panel.update(pose);
         panel.setFilter("Left wrist");
         QTreeWidget *bodyTable = nullptr;
         QTreeWidgetItem *row = nullptr;
@@ -145,7 +157,7 @@ private slots:
         const QJsonObject pose{{"pose", QJsonArray{QJsonObject{{"points", points}}}}};
         {
             SignalPanel panel;
-            panel.update(pose, {}, false);
+            panel.update(pose);
             panel.setChainOf(address, invertChain(address));
         }
         const auto filters = QSettings().value(key);
@@ -167,7 +179,7 @@ private slots:
         restored.setSignalFired([&](const QString &path, const QVariant &sample) {
             if (path == address) value = sample.toDouble();
         });
-        restored.update(pose, {}, false);
+        restored.update(pose);
         QCOMPARE(value, 0.75);
     }
 
@@ -175,16 +187,26 @@ private slots:
     {
         QUdpSocket receiver;
         QVERIFY(receiver.bind(QHostAddress::LocalHost, 0));
-        const auto target = QString("127.0.0.1:%1").arg(receiver.localPort());
-        QSettings().setValue("signals/face/present/send", true);
+        QSettings settings;
+        pxs::devices::Devices devices;
+        pxs::devices::Endpoint endpoint;
+        endpoint.host = "127.0.0.1";
+        endpoint.port = receiver.localPort();
+        pxs::devices::Device output;
+        output.name = "OSC output";
+        output.patches = {{devices.addEndpoint(endpoint)}};
+        const auto id = devices.add(output);
+        QVERIFY(id);
+        settings.setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
+        settings.setValue("signals/face/present/send", true);
         SignalPanel panel;
         QList<bool> state;
         panel.setSignalFired([&](const QString &address, const QVariant &value) {
             if (address == "/face/present") state.append(value.toBool());
         });
-        panel.update(frame(0.5), target, true);
-        panel.clearTracking(target, true);
-        panel.clearTracking(target, true);
+        panel.update(frame(0.5));
+        panel.clearTracking();
+        panel.clearTracking();
         QCOMPARE(state, (QList<bool>{true, false}));
         QTRY_VERIFY(receiver.hasPendingDatagrams());
         QCOMPARE(receiver.receiveDatagram().data(), osc::encode({"/face/present", "T", {}}));
@@ -214,7 +236,7 @@ private slots:
         SignalPanel panel;
         panel.resize(900, 700);
         panel.show();
-        panel.update(frame(0.0), "127.0.0.1:9", false); // the signal is there
+        panel.update(frame(0.0)); // the signal is there
         panel.setFiltersShown(true);
         panel.selectSignal("/face/jawOpen");
         panel.setChainOf("/face/jawOpen", {InteractionStage::made(InteractionFilter::Curve), InteractionStage::made(InteractionFilter::Envelope)});
@@ -233,7 +255,7 @@ private slots:
         SignalPanel panel;
         panel.resize(900, 700);
         panel.show();
-        panel.update(frame(0.0), "127.0.0.1:9", false);
+        panel.update(frame(0.0));
         panel.setFiltersShown(true);
         panel.selectSignal("/face/jawOpen");
         FilterChain three = slowChain();
@@ -288,7 +310,7 @@ private slots:
         SignalPanel panel;
         panel.resize(900, 600);
         panel.show();
-        panel.update(frame(0.0), "127.0.0.1:9", false);
+        panel.update(frame(0.0));
         panel.setFiltersShown(true);
         panel.selectSignal("/face/jawOpen");
         auto *editor = panel.findChild<pxs::filterview::FilterEditor *>();
@@ -306,7 +328,7 @@ private slots:
         gain.op = MathOp::Multiply;
         gain.a = 0.5;
         panel.setChainOf("/face/jawOpen", {gain});
-        panel.update(frame(1.0), "127.0.0.1:9", false);
+        panel.update(frame(1.0));
         const auto all = bars();
         QCOMPARE(all.size(), 2);
         QCOMPARE(all[0]->format(), QString("1.000"));
@@ -320,10 +342,10 @@ private slots:
         SignalPanel panel;
         panel.resize(900, 600);
         panel.show();
-        panel.update(frame(0.0), "127.0.0.1:9", false);
+        panel.update(frame(0.0));
         panel.setChainOf("/face/jawOpen", slowChain());
         for (int i = 0; i < 12; ++i) {
-            panel.update(frame(1.0), "127.0.0.1:9", false);
+            panel.update(frame(1.0));
             QTest::qWait(8);
         }
         // The fill of the bar is the signal as it comes in (1.000); the text is what is sent, and it has not got there
@@ -336,86 +358,60 @@ private slots:
         QVERIFY(meter->format() != QString("1.000") && meter->format() != QString("—"));
         if (!qEnvironmentVariable("MPOSC_SHOT").isEmpty()) {
             panel.setFiltersShown(true);
-            panel.setSending(true);
             for (auto *box : panel.findChildren<QCheckBox *>()) box->setChecked(true);
             panel.selectSignal("/face/jawOpen");
             for (int i = 0; i < 30; ++i) {
-                panel.update(frame(0.5 + 0.5 * std::sin(i / 3.0)), "127.0.0.1:9", false);
+                panel.update(frame(0.5 + 0.5 * std::sin(i / 3.0)));
                 QTest::qWait(10);
             }
             panel.grab().save(qEnvironmentVariable("MPOSC_SHOT"));
         }
     }
 
-    void aSignalCanDriveTheSelectedDeviceAddress()
+    void anEnabledSignalGoesToEveryOscOutputAtItsOwnAddress()
     {
-        QUdpSocket receiver;
-        QVERIFY(receiver.bind(QHostAddress::LocalHost, 0));
+        QUdpSocket first, second, inputOnly;
+        QVERIFY(first.bind(QHostAddress::LocalHost, 0));
+        QVERIFY(second.bind(QHostAddress::LocalHost, 0));
+        QVERIFY(inputOnly.bind(QHostAddress::LocalHost, 0));
+
         pxs::devices::Devices devices;
-        auto out = *pxs::core::device::defaultEndpoint(pxs::devices::Kind::Osc);
-        out.host = "127.0.0.1";
-        out.port = receiver.localPort();
-        const quint64 endpoint = devices.addEndpoint(out);
-        QVERIFY(endpoint);
-        pxs::devices::Device mixer;
-        mixer.kind = pxs::devices::Kind::Osc;
-        mixer.name = "Mixer";
-        pxs::devices::Address fader;
-        fader.path = "/strip/1/fader";
-        mixer.addresses = {fader};
-        mixer.patches = {pxs::core::device::Patch{endpoint, pxs::devices::Direction::Out, 1, 1, 1}};
-        const auto id = devices.add(mixer);
-        QVERIFY(id);
+        const auto addDevice = [&devices](const QUdpSocket &socket, pxs::devices::Direction direction) {
+            pxs::devices::Endpoint endpoint;
+            endpoint.host = "127.0.0.1";
+            endpoint.port = socket.localPort();
+            pxs::devices::Device device;
+            device.name = "OSC device";
+            device.patches = {{devices.addEndpoint(endpoint), direction}};
+            return devices.add(device);
+        };
+        QVERIFY(addDevice(first, pxs::devices::Direction::Out));
+        QVERIFY(addDevice(second, pxs::devices::Direction::Out));
+        QVERIFY(addDevice(inputOnly, pxs::devices::Direction::In));
         QSettings settings;
         settings.setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
         settings.setValue("signals/face/jawOpen/send", true);
-        settings.setValue("signals/face/jawOpen/targetDevice", id);
-        settings.setValue("signals/face/jawOpen/targetPath", QStringLiteral("/strip/1/fader"));
+        settings.setValue("osc/send", false); // a disabled master in an older setup does not block the signal
 
         SignalPanel panel;
-        panel.update(frame(0.75), QStringLiteral("invalid global OSC destination"), true);
-        QTRY_VERIFY_WITH_TIMEOUT(receiver.hasPendingDatagrams(), 1000);
-        std::vector<osc::Message> messages;
-        osc::decode(receiver.receiveDatagram().data(), messages);
-        QCOMPARE(messages.size(), size_t(1));
-        QCOMPARE(messages.front().address, QStringLiteral("/strip/1/fader"));
-        QCOMPARE(messages.front().args.front().toDouble(), 0.75);
-    }
-
-    void theDeviceManagerShowsTheDmxOutputs()
-    {
-        pxs::dmx::Output output;
-        output.name = "Stage";
-        output.enabled = false;
-        {
-            pxs::devices::Devices devices;
-            devices.setDmxOutputs({output});
-            QSettings().setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
+        panel.update(frame(0.75));
+        for (auto *receiver : {&first, &second}) {
+            QTRY_VERIFY(receiver->hasPendingDatagrams());
+            QCOMPARE(receiver->receiveDatagram().data(), osc::encode({"/face/jawOpen", "f", {0.75}}));
+            QVERIFY(!receiver->hasPendingDatagrams());
         }
-        SignalPanel panel;
-        QPushButton *open = nullptr;
-        for (auto *button : panel.findChildren<QPushButton *>())
-            if (button->text().startsWith("Devices")) open = button;
-        QVERIFY(open);
-        open->click();
-        auto *page = panel.findChild<pxs::devicemanager::DmxPage *>();
-        QVERIFY(page);
-        QCOMPARE(page->outputs().size(), 1);
-        QCOMPARE(page->outputs().front().name, QStringLiteral("Stage"));
+        QVERIFY(!inputOnly.hasPendingDatagrams());
 
-        // Edited on the page: kept in the settings
-        auto edited = page->outputs();
-        edited.front().name = "Wings";
-        page->setOutputs(edited);
-        pxs::devices::Devices read;
-        QVERIFY(read.fromJson(QJsonDocument::fromJson(QSettings().value("devices/registry").toByteArray()).object()));
-        QCOMPARE(read.dmxOutputs().front().name, QStringLiteral("Wings"));
-
-        // A configuration read while the window is open closes it; the next one shows what was read
-        panel.restoreDevices(QSettings());
-        QVERIFY(!panel.findChild<pxs::devicemanager::DmxPage *>());
-        open->click();
-        QVERIFY(panel.findChild<pxs::devicemanager::DmxPage *>());
+        QCheckBox *send = nullptr;
+        for (auto *button : panel.findChildren<QCheckBox *>())
+            if (button->accessibleName() == "Send /face/jawOpen") send = button;
+        QVERIFY(send);
+        send->setChecked(false);
+        for (auto *receiver : {&first, &second}) {
+            QTRY_VERIFY(receiver->hasPendingDatagrams());
+            QCOMPARE(receiver->receiveDatagram().data(), osc::encode({"/face/jawOpen", "f", {0.0}}));
+            QVERIFY(!receiver->hasPendingDatagrams());
+        }
     }
 
     void whatAControlIsForIsSaidInTheStatusBar()
