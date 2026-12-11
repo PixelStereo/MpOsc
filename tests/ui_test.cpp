@@ -519,6 +519,26 @@ private slots:
         QCOMPARE(image.pixelColor(55, 15), QColor("#5dd9ff"));
     }
 
+    void zeroLineThicknessHidesConnectionsButKeepsPoints()
+    {
+        QImage image(100, 100, QImage::Format_RGB32);
+        const QJsonArray points{QJsonArray{0.25, 0.5}, QJsonArray{0.75, 0.5}};
+        const QJsonObject pose{{"pose", QJsonArray{QJsonObject{{"points", points}}}}};
+        const auto render = [&](const TrackingOverlayOptions &options) {
+            image.fill(Qt::black);
+            QPainter painter(&image);
+            drawTrackingOverlay(painter, image.rect(), pose, false, options);
+        };
+
+        TrackingOverlayOptions options;
+        render(options);
+        QVERIFY(image.pixelColor(50, 50) != QColor(Qt::black));
+        options.strokeScale = 0;
+        render(options);
+        QCOMPARE(image.pixelColor(50, 50), QColor(Qt::black));
+        QCOMPARE(image.pixelColor(25, 50), QColor("#e4edf6"));
+    }
+
     void aPresetRestoresFiltersByAnatomicalOscAddress()
     {
         const QString address = QStringLiteral("/body/left/wrist/x");

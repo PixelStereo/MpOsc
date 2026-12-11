@@ -614,7 +614,7 @@ private:
         });
         percentField(form, "Min. hand label confidence", "overlay/confidence", options.confidence);
         percentField(form, "Min. pose visibility", "overlay/poseVisibility", options.poseVisibility);
-        percentField(form, "Line thickness", "overlay/strokeScale", options.strokeScale, 10, 400);
+        percentField(form, "Line thickness", "overlay/strokeScale", options.strokeScale, 0, 400);
         percentField(form, "Point size", "overlay/pointScale", options.pointScale, 0, 400);
         const auto addToggle = [&](const QString &label, bool &value) {
             auto *toggle = new QCheckBox(label);

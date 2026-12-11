@@ -33,6 +33,7 @@ public:
 
     void chain(QPainter &painter, std::initializer_list<int> indices, const QColor &color, qreal width) const
     {
+        if (options.strokeScale <= 0) return;
         const qreal scale = options.strokeScale / 100.0;
         width *= scale;
         QPainterPath path;
