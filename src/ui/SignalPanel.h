@@ -55,7 +55,7 @@ public:
     // Told each value a live signal takes (after its filters, a bool, an int or a double as the signal is), whether or not it is sent:
     // what listens to the namespace follows it
     void setSignalFired(std::function<void(const QString &address, const QVariant &value)> callback) { signalFired = std::move(callback); }
-    void setLandmarkHovered(std::function<void(int)> callback) { landmarkHovered = std::move(callback); }
+    void setLandmarkSelected(std::function<void(int)> callback) { landmarkSelected = std::move(callback); }
     // The chain of a signal, as it is now
     FilterChain chainOf(const QString &address) const;
     // The detail of a signal: its chain of filters, with the signal before and after each filter. Hidden until asked (Ctrl+M)
@@ -66,11 +66,7 @@ public:
     // Gives a signal a chain of filters (saved), whoever makes it
     void setChainOf(const QString &address, FilterChain chain);
 
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
-
 private:
-    void watchHover(QWidget *widget);
     struct Row {
         QTreeWidgetItem *item = nullptr;
         pxs::filterview::SignalMeter *meter = nullptr;
@@ -117,5 +113,5 @@ private:
     QElapsedTimer clock;
     std::function<void(const QString &)> signalKnown;
     std::function<void(const QString &, const QVariant &)> signalFired;
-    std::function<void(int)> landmarkHovered;
+    std::function<void(int)> landmarkSelected;
 };

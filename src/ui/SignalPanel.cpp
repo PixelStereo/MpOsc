@@ -18,7 +18,6 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
-#include <QMouseEvent>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollBar>
@@ -89,7 +88,6 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     });
     const auto makeTable = [this](bool pinned) {
         auto *view = new QTreeWidget;
-        watchHover(view->viewport());
         view->setRootIsDecorated(!pinned);
         view->setSelectionMode(QAbstractItemView::SingleSelection);
         view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
@@ -189,38 +187,8 @@ void SignalPanel::clearTracking()
     clock.restart();
 }
 
-void SignalPanel::watchHover(QWidget *widget)
-{
-    widget->setMouseTracking(true);
-    widget->installEventFilter(this);
-}
-
-bool SignalPanel::eventFilter(QObject *watched, QEvent *event)
-{
-    if (landmarkHovered && (event->type() == QEvent::MouseMove || event->type() == QEvent::Enter ||
-                           event->type() == QEvent::Leave)) {
-        auto *widget = static_cast<QWidget *>(watched);
-        for (auto *view : {table, pinnedTable}) {
-            auto *viewport = view->viewport();
-            if (widget != viewport && !viewport->isAncestorOf(widget)) continue;
-            if (event->type() == QEvent::Leave) {
-                if (widget == viewport) landmarkHovered(-1);
-                break;
-            }
-            const auto position = event->type() == QEvent::Enter
-                ? static_cast<QEnterEvent *>(event)->position()
-                : static_cast<QMouseEvent *>(event)->position();
-            const auto *item = view->itemAt(widget->mapTo(viewport, position.toPoint()));
-            landmarkHovered(item ? bodyLandmarkIndex(item->data(0, Qt::UserRole).toString()) : -1);
-            break;
-        }
-    }
-    return QWidget::eventFilter(watched, event);
-}
-
 void SignalPanel::clear()
 {
-    if (landmarkHovered) landmarkHovered(-1);
     rows.clear();
     families.clear();
     selected.clear();
@@ -385,8 +353,6 @@ void SignalPanel::buildItem(const QString &address, Row &row)
     view->setItemWidget(item, 2, sendCell);
     row.send = send;
     send->setToolTip(QStringLiteral("Send this signal to all OSC outputs configured in Devices."));
-    QWidget *hoverWidgets[] = {nameCell, pin, meter, sendCell, send};
-    for (auto *widget : hoverWidgets) watchHover(widget);
     meter->setEnabled(send->isChecked());
     connect(send, &QCheckBox::toggled, this, [this, address, key](bool enabled) {
         auto &r = rows[address];
@@ -413,6 +379,7 @@ void SignalPanel::select(const QString &address)
 {
     for (auto &row : rows) row.filter.setTraced(false);
     const auto row = rows.find(address);
+    if (landmarkSelected) landmarkSelected(row == rows.end() ? -1 : bodyLandmarkIndex(address));
     if (row == rows.end()) {
         selected.clear();
         filterPane->setCurrentIndex(0);

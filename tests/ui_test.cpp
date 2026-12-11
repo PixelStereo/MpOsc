@@ -157,7 +157,7 @@ private slots:
         QVERIFY(!QSettings().contains("devices/registry"));
     }
 
-    void aNamedLandmarkHighlightsTheSamePointInTheMirroredPreview()
+    void selectingALandmarkHighlightsTheSamePointInTheMirroredPreview()
     {
         QJsonArray points;
         for (int i = 0; i < 15; ++i) points.append(QJsonArray());
@@ -178,7 +178,7 @@ private slots:
         preview.showFrame(source, pose, QRectF(0.1, 0.2, 0.4, 0.4));
 
         SignalPanel panel;
-        panel.setLandmarkHovered([&](int index) { preview.highlightLandmark(index); });
+        panel.setLandmarkSelected([&](int index) { preview.highlightLandmark(index); });
         panel.resize(700, 500);
         panel.show();
         panel.update(pose);
@@ -200,11 +200,26 @@ private slots:
 
         QImage rendered(100, 100, QImage::Format_RGB32);
         preview.render(&rendered);
+        QCOMPARE(rendered.pixelColor(80, 40), QColor(Qt::black));
+        bodyTable->setCurrentItem(row);
+        preview.render(&rendered);
         QCOMPARE(rendered.pixelColor(80, 40), QColor("#ffe087"));
-        QEvent leave(QEvent::Leave);
-        QCoreApplication::sendEvent(bodyTable->viewport(), &leave);
+        bodyTable->clearSelection();
         preview.render(&rendered);
         QCOMPARE(rendered.pixelColor(80, 40), QColor(Qt::black));
+    }
+
+    void bodyTrackingRendersHeadPointsWithoutFaceTracking()
+    {
+        QImage image(100, 100, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        const QJsonArray points{QJsonArray{0.5, 0.2, 0}, QJsonArray{0.55, 0.15, 0}};
+        const QJsonObject pose{{"pose", QJsonArray{QJsonObject{{"points", points}}}}};
+        QPainter painter(&image);
+        drawTrackingOverlay(painter, image.rect(), pose, false, {});
+        painter.end();
+        QCOMPARE(image.pixelColor(50, 20), QColor("#e4edf6"));
+        QCOMPARE(image.pixelColor(55, 15), QColor("#5dd9ff"));
     }
 
     void aPresetRestoresFiltersByAnatomicalOscAddress()

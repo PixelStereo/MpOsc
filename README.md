@@ -29,7 +29,7 @@ No suit, no sensors, no cloud: tracking runs on your machine.</p>
 2. Choose a video source. With OMT, Syphon or Spout, MpOsc connects to the first sender that delivers a frame; **Choose sender…** switches.
 3. Open **Devices…** and configure the host and port of each OSC receiver. Check **Send** on the signals you want. Each enabled signal goes to every configured OSC output.
 
-Hover anything to read what it does, at the bottom right. With body tracking enabled, hover a landmark signal such as **x** under **/body → /left → /wrist** to highlight the joint in the preview when it is visible. Its OSC address is `/body/left/wrist/x`. Left and right refer to the tracked person.
+Hover anything to read what it does, at the bottom right. With body tracking enabled, select a landmark signal such as **x** under **/body → /left → /wrist** to highlight the joint in the preview when it is visible. Its OSC address is `/body/left/wrist/x`. Left and right refer to the tracked person.
 
 ## Filter any signal
 

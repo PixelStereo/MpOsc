@@ -500,7 +500,7 @@ public:
                 tree.fire(path, {pxs::convert::toValue(value)});
             }
         });
-        signalPanel->setLandmarkHovered([this](int index) { picture->highlightLandmark(index); });
+        signalPanel->setLandmarkSelected([this](int index) { picture->highlightLandmark(index); });
         signalPanel->restoreRows(settings);
         exposeControls(settings);
         selectInputMode(settings.value("video/inputMode", "camera").toString());
@@ -540,7 +540,7 @@ public:
         stopSource();
         mediapipe.shutdown();
         service.reset();
-        signalPanel->setLandmarkHovered({});
+        signalPanel->setLandmarkSelected({});
         // Bound widgets unregister their observers when destroyed, while the tree is still alive.
         qDeleteAll(findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
     }

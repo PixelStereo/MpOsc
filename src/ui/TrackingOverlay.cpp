@@ -119,6 +119,13 @@ void drawHand(QPainter &p, const Landmarks &hand, const QJsonObject &detection, 
 
 void drawPose(QPainter &p, const Landmarks &pose)
 {
+    // MediaPipe PoseLandmark connections for the eyes, ears and mouth.
+    pose.chain(p, {0,1,2,3,7}, left, 1.4);
+    pose.chain(p, {0,4,5,6,8}, right, 1.4);
+    pose.chain(p, {9,10}, white, 1.4);
+    pose.dots(p, {0,9,10}, white, 2.2);
+    pose.dots(p, {1,2,3,7}, left, 2.2);
+    pose.dots(p, {4,5,6,8}, right, 2.2);
     pose.chain(p, {11,12,24,23,11}, white, 2);
     pose.chain(p, {11,13,15}, left, 2.3);
     pose.chain(p, {23,25,27,29,31,27}, left, 2.3);
