@@ -230,6 +230,7 @@ private slots:
         settings.setValue("overlay/poseVisibility", 65);
         settings.setValue("output/omt/enabled", true);
         settings.setValue("output/omt/videoOpacity", 35);
+        settings.setValue("osc/muted", true);
         settings.setValue("video/cameraId", cameraId);
         settings.setValue("video/roi", roi);
         settings.setValue("window/geometry", QByteArray("local geometry"));
@@ -268,6 +269,7 @@ private slots:
         QCOMPARE(restored->value("overlay/poseVisibility").toInt(), 65);
         QCOMPARE(restored->value("output/omt/videoOpacity").toInt(), 35);
         QVERIFY(restored->value("output/omt/enabled").toBool());
+        QVERIFY(restored->value("osc/muted").toBool());
         QCOMPARE(restored->value(filtersKey).toString(), filters);
         QVERIFY(restored->contains("draw/body/left/wrist"));
         QVERIFY(!restored->value("draw/body/left/wrist").toBool());

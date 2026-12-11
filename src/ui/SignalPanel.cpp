@@ -59,6 +59,10 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
         saveDevices();
     });
 
+    connect(&devices, &pxs::devices::Devices::muteChanged, this, [this] {
+        if (!restoringDevices) QSettings().setValue("osc/muted", devices.mute().muted(pxs::devices::Kind::Osc));
+    });
+
     auto *controls = new QVBoxLayout(this);
     search = new QLineEdit;
     search->setPlaceholderText("Filter signals by name");
@@ -536,6 +540,7 @@ void SignalPanel::restoreDevices(const QSettings &settings)
     closeDeviceManager(); // its undo history is that of the devices as they were
     restoringDevices = true;
     devices.fromJson(QJsonDocument::fromJson(settings.value("devices/registry").toByteArray()).object());
+    devices.setMuted(pxs::devices::Kind::Osc, settings.value("osc/muted", false).toBool());
     restoringDevices = false;
     refreshOscOutputs();
 }

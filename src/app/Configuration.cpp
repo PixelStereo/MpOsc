@@ -45,6 +45,7 @@ constexpr Field windowFields[] = {
     {"search", Kind::Text}, {"filters", Kind::Boolean}, {"mirror", Kind::Boolean}, {"landmarks", Kind::Boolean},
     {"geometry", Kind::Bytes}, {"split", Kind::Bytes},
 };
+constexpr Field oscFields[] = {{"muted", Kind::Boolean}};
 constexpr Field signalFields[] = {{"send", Kind::Boolean}, {"pinned", Kind::Boolean}};
 
 bool addressKey(const QString &path)
@@ -158,7 +159,8 @@ QJsonObject snapshot(const QSettings &settings, const QString &projectFile = {})
     const auto devices = QJsonDocument::fromJson(settings.value("devices/registry").toByteArray()).object();
     return {{"format", "mposc"}, {"version", version}, {"video", section(settings, "video/", videoFields)},
             {"source", source}, {"window", window}, {"overlay", section(settings, "overlay/", overlayFields)},
-            {"outputs", outputs}, {"signals", signalObjects}, {"draw", draw}, {"devices", devices}};
+            {"outputs", outputs}, {"signals", signalObjects}, {"draw", draw},
+            {"osc", section(settings, "osc/", oscFields)}, {"devices", devices}};
 }
 
 std::optional<QVariantMap> readSnapshot(const QJsonObject &root, QString &error)
@@ -167,7 +169,7 @@ std::optional<QVariantMap> readSnapshot(const QJsonObject &root, QString &error)
         error = QStringLiteral("This file is not a supported MpOsc configuration.");
         return std::nullopt;
     }
-    for (const auto *key : {"video", "source", "window", "overlay", "outputs", "signals", "draw", "devices"})
+    for (const auto *key : {"video", "source", "window", "overlay", "outputs", "signals", "draw", "osc", "devices"})
         if (root.contains(key) && !root.value(key).isObject()) {
             error = QStringLiteral("Expected an object for %1.").arg(QString::fromLatin1(key));
             return std::nullopt;
@@ -177,7 +179,8 @@ std::optional<QVariantMap> readSnapshot(const QJsonObject &root, QString &error)
     if (!readSection(root.value("video").toObject(), "video/", videoFields, settings, error) ||
         !readSection(window, "window/", windowFields, settings, error) ||
         !readSection(root.value("source").toObject(), "source/", sourceFields, settings, error) ||
-        !readSection(root.value("overlay").toObject(), "overlay/", overlayFields, settings, error)) return std::nullopt;
+        !readSection(root.value("overlay").toObject(), "overlay/", overlayFields, settings, error) ||
+        !readSection(root.value("osc").toObject(), "osc/", oscFields, settings, error)) return std::nullopt;
 
     const auto outputs = root.value("outputs").toObject();
     for (const auto *name : outputNames) {
@@ -312,7 +315,7 @@ void applyConfigurationSettings(QSettings &settings, const QVariantMap &configur
 {
     for (const auto &field : videoFields) settings.remove(QStringLiteral("video/") + field.name);
     for (const auto &field : windowFields) settings.remove(QStringLiteral("window/") + field.name);
-    for (const auto &group : {"window/collapsed", "source", "overlay", "output", "signals", "draw", "devices"}) settings.remove(group);
+    for (const auto &group : {"window/collapsed", "source", "overlay", "output", "signals", "draw", "osc", "devices"}) settings.remove(group);
     for (auto i = configuration.cbegin(); i != configuration.cend(); ++i)
         settings.setValue(i.key(), i.value());
 }
