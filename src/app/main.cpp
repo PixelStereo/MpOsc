@@ -494,9 +494,9 @@ public:
                 tree.fire(path, {pxs::convert::toValue(value)});
             }
         });
-        signalPanel->setLandmarkSelected([this](int index) { picture->highlightLandmark(index); });
-        signalPanel->setLandmarkDrawingChanged([this](const QSet<int> &hidden) {
-            picture->overlayOptions.hiddenBodyLandmarks = hidden;
+        signalPanel->setLandmarkSelected([this](std::optional<LandmarkRef> landmark) { picture->highlightLandmark(landmark); });
+        signalPanel->setLandmarkDrawingChanged([this](const QSet<QString> &hidden) {
+            picture->overlayOptions.hiddenLandmarks = hidden;
             picture->update();
         });
         signalPanel->restoreRows(settings);

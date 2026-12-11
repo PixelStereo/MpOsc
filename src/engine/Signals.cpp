@@ -15,6 +15,9 @@ constexpr std::array poseLandmarks{
     "left/ankle", "right/ankle", "left/heel", "right/heel", "left/toe", "right/toe",
 };
 const auto posePrefix = QLatin1String("/body/");
+const auto facePosition = QLatin1String("/face/position");
+const auto leftWrist = QLatin1String("/hands/left/wrist");
+const auto rightWrist = QLatin1String("/hands/right/wrist");
 
 QStringView bodyLandmarkName(const QString &address)
 {
@@ -50,7 +53,6 @@ void addHeadRotation(const QJsonArray &matrix, QMap<QString, double> &values)
     values["/face/head/pitch"] = qRadiansToDegrees(pitch);
     values["/face/head/roll"] = qRadiansToDegrees(roll);
 }
-}
 
 int bodyLandmarkIndex(const QString &address)
 {
@@ -60,6 +62,41 @@ int bodyLandmarkIndex(const QString &address)
         if (name == QLatin1String(poseLandmarks[i])) return static_cast<int>(i);
     return -1;
 }
+
+} // namespace
+
+std::optional<LandmarkRef> landmarkForSignal(const QString &address)
+{
+    if (const int index = bodyLandmarkIndex(address); index >= 0)
+        return LandmarkRef{LandmarkGroup::Body, index};
+    if (!address.endsWith("/x") && !address.endsWith("/y")) return std::nullopt;
+    const auto path = QStringView(address).chopped(2);
+    if (path == facePosition) return LandmarkRef{LandmarkGroup::Face, faceNoseIndex};
+    if (path == leftWrist) return LandmarkRef{LandmarkGroup::LeftHand, handWristIndex};
+    if (path == rightWrist) return LandmarkRef{LandmarkGroup::RightHand, handWristIndex};
+    return std::nullopt;
+}
+
+QString landmarkPath(LandmarkRef landmark)
+{
+    switch (landmark.group) {
+    case LandmarkGroup::Body:
+        if (landmark.index >= 0 && landmark.index < int(poseLandmarks.size()))
+            return posePrefix + QLatin1String(poseLandmarks[landmark.index]);
+        break;
+    case LandmarkGroup::Face:
+        if (landmark.index == faceNoseIndex) return facePosition.toString();
+        break;
+    case LandmarkGroup::LeftHand:
+        if (landmark.index == handWristIndex) return leftWrist.toString();
+        break;
+    case LandmarkGroup::RightHand:
+        if (landmark.index == handWristIndex) return rightWrist.toString();
+        break;
+    }
+    return {};
+}
+
 
 QString bodyLandmarkLabel(const QString &address)
 {
@@ -80,10 +117,10 @@ QMap<QString, double> signalsFor(const QJsonObject &frame)
         for (auto i = expressions.begin(); i != expressions.end(); ++i)
             values["/face/" + i.key()] = i.value().toDouble();
         const auto points = detection.value("points").toArray();
-        if (points.size() > 1) {
-            const auto nose = points.at(1).toArray();
-            values["/face/position/x"] = nose.at(0).toDouble();
-            values["/face/position/y"] = nose.at(1).toDouble();
+        if (points.size() > faceNoseIndex) {
+            const auto nose = points.at(faceNoseIndex).toArray();
+            values[facePosition + "/x"] = nose.at(0).toDouble();
+            values[facePosition + "/y"] = nose.at(1).toDouble();
         }
     }
     const auto hands = frame.value("hands").toArray();
@@ -98,7 +135,7 @@ QMap<QString, double> signalsFor(const QJsonObject &frame)
         values[prefix + "confidence"] = hand.value("score").toDouble();
         const auto points = hand.value("points").toArray();
         if (points.size() >= 9) {
-            const auto wrist = points.at(0).toArray(), thumb = points.at(4).toArray(), finger = points.at(8).toArray();
+            const auto wrist = points.at(handWristIndex).toArray(), thumb = points.at(4).toArray(), finger = points.at(8).toArray();
             values[prefix + "wrist/x"] = wrist.at(0).toDouble();
             values[prefix + "wrist/y"] = wrist.at(1).toDouble();
             values[prefix + "pinch"] = std::clamp(1 - 6 * std::hypot(thumb.at(0).toDouble() - finger.at(0).toDouble(),

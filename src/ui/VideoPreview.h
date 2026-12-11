@@ -18,10 +18,9 @@ public:
     TrackingOverlayOptions overlayOptions;
     bool editRoi = false, mirror = false, showLandmarks = true;
     bool isDrawing() const { return dragging; }
-    void highlightLandmark(int index)
+    void highlightLandmark(std::optional<LandmarkRef> landmark)
     {
-        if (highlightedLandmark == index) return;
-        highlightedLandmark = index;
+        highlightedLandmark = landmark;
         update();
     }
     void showFrame(const QImage &frame, const QJsonObject &tracking = {}, const QRectF &trackedArea = {})
@@ -67,8 +66,8 @@ protected:
             for (const auto &corner : {selection.topLeft(), selection.topRight(), selection.bottomLeft(), selection.bottomRight()})
                 painter.drawEllipse(corner, 2.5, 2.5);
         }
-        if (highlightedLandmark >= 0 && !inferenceRegion.isEmpty())
-            highlightBodyLandmark(painter, toPreview(inferenceRegion, area), result, mirror, overlayOptions, highlightedLandmark);
+        if (highlightedLandmark && !inferenceRegion.isEmpty())
+            highlightTrackedLandmark(painter, toPreview(inferenceRegion, area), result, mirror, overlayOptions, *highlightedLandmark);
 
     }
 
@@ -123,5 +122,5 @@ private:
     QRectF inferenceRegion;
     QPointF anchor;
     bool dragging = false;
-    int highlightedLandmark = -1;
+    std::optional<LandmarkRef> highlightedLandmark;
 };

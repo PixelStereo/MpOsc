@@ -14,13 +14,15 @@ const QColor left("#5dd9ff"), right("#ffc16b"), white("#e4edf6");
 class Landmarks {
 public:
     Landmarks(const QJsonObject &detection, QRectF area, bool mirror, const TrackingOverlayOptions &options,
-              bool filterBody = false)
+              LandmarkGroup group)
         : points(detection.value("points").toArray()), visibility(detection.value("visibility").toArray()),
-          area(area), mirror(mirror), options(options), filterBody(filterBody) {}
+          area(area), mirror(mirror), options(options), group(group) {}
 
-    std::optional<QPointF> point(int index) const
+    std::optional<QPointF> point(int index, bool respectDraw = true) const
     {
-        if (index < 0 || index >= points.size() || (filterBody && options.hiddenBodyLandmarks.contains(index))) return {};
+        if (index < 0 || index >= points.size()) return {};
+        if (respectDraw && !options.hiddenLandmarks.isEmpty() &&
+            options.hiddenLandmarks.contains(landmarkPath({group, index}))) return {};
         if (index < visibility.size() && visibility.at(index).toDouble() < options.poseVisibility / 100.0) return {};
         const auto p = points.at(index).toArray();
         if (p.size() < 2 || !p.at(0).isDouble() || !p.at(1).isDouble()) return {};
@@ -62,7 +64,7 @@ private:
     QRectF area;
     bool mirror;
     const TrackingOverlayOptions &options;
-    bool filterBody;
+    LandmarkGroup group;
 };
 
 void drawFace(QPainter &p, const Landmarks &face)
@@ -76,7 +78,8 @@ void drawFace(QPainter &p, const Landmarks &face)
     face.chain(p, {336,296,334,293,300}, brows, 1.45);
     face.chain(p, {61,40,37,0,267,270,291,321,314,17,84,91,61}, lips, 1.55);
     face.chain(p, {61,13,291,14,61}, lips, 1.0);
-    face.chain(p, {168,6,1,2}, white, 1.1);
+    face.chain(p, {168,6,faceNoseIndex,2}, white, 1.1);
+    face.dots(p, {faceNoseIndex}, white, 2.2);
     face.dots(p, {468,473}, eyes, 2.4);
 }
 
@@ -98,7 +101,7 @@ void drawHand(QPainter &p, const Landmarks &hand, const QJsonObject &detection, 
     hand.dots(p, {0}, white, 3.2);
 
     if (!options.handLabels && !options.handConfidence) return;
-    const auto wrist = hand.point(0);
+    const auto wrist = hand.point(handWristIndex, false);
     if (!wrist || !area.contains(*wrist)) return;
     const bool isRight = detection.value("right").toBool();
     QString text;
@@ -149,25 +152,35 @@ void drawTrackingOverlay(QPainter &painter, const QRectF &area, const QJsonObjec
     painter.setClipRect(area, Qt::IntersectClip);
     painter.setRenderHint(QPainter::Antialiasing);
     for (const auto &value : result.value("pose").toArray())
-        drawPose(painter, Landmarks(value.toObject(), area, mirror, options, true));
+        drawPose(painter, Landmarks(value.toObject(), area, mirror, options, LandmarkGroup::Body));
     for (const auto &value : result.value("face").toArray())
-        drawFace(painter, Landmarks(value.toObject(), area, mirror, options));
+        drawFace(painter, Landmarks(value.toObject(), area, mirror, options, LandmarkGroup::Face));
     for (const auto &value : result.value("hands").toArray()) {
         const auto hand = value.toObject();
         const auto side = hand.value("right").toBool() ? TrackingOverlayOptions::Right : TrackingOverlayOptions::Left;
         if (options.hands != TrackingOverlayOptions::Both && options.hands != side) continue;
         if (hand.value("score").toDouble() < options.confidence / 100.0) continue;
-        drawHand(painter, Landmarks(hand, area, mirror, options), hand, area, options);
+        const auto group = side == TrackingOverlayOptions::Right ? LandmarkGroup::RightHand : LandmarkGroup::LeftHand;
+        drawHand(painter, Landmarks(hand, area, mirror, options, group), hand, area, options);
     }
     painter.restore();
 }
 
-void highlightBodyLandmark(QPainter &painter, const QRectF &area, const QJsonObject &result, bool mirror,
-                           const TrackingOverlayOptions &options, int index)
+void highlightTrackedLandmark(QPainter &painter, const QRectF &area, const QJsonObject &result, bool mirror,
+                              const TrackingOverlayOptions &options, LandmarkRef landmark)
 {
-    const auto poses = result.value("pose").toArray();
-    if (poses.isEmpty()) return;
-    const auto point = Landmarks(poses.first().toObject(), area, mirror, options).point(index);
+    QJsonObject detection;
+    if (landmark.group == LandmarkGroup::Body || landmark.group == LandmarkGroup::Face) {
+        const auto detections = result.value(landmark.group == LandmarkGroup::Body ? "pose" : "face").toArray();
+        if (!detections.isEmpty()) detection = detections.first().toObject();
+    } else {
+        const bool right = landmark.group == LandmarkGroup::RightHand;
+        for (const auto &value : result.value("hands").toArray()) {
+            const auto hand = value.toObject();
+            if (hand.value("right").toBool() == right && hand.value("points").toArray().size() >= 9) detection = hand;
+        }
+    }
+    const auto point = Landmarks(detection, area, mirror, options, landmark.group).point(landmark.index, false);
     if (!point || !area.contains(*point)) return;
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);

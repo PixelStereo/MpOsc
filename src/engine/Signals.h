@@ -3,8 +3,20 @@
 #include <QJsonObject>
 #include <QMap>
 #include <QString>
+#include <optional>
 
-int bodyLandmarkIndex(const QString &address); // -1 for other signals
+enum class LandmarkGroup { Body, Face, LeftHand, RightHand };
+
+struct LandmarkRef {
+    LandmarkGroup group;
+    int index;
+};
+
+inline constexpr int faceNoseIndex = 1;
+inline constexpr int handWristIndex = 0;
+
+std::optional<LandmarkRef> landmarkForSignal(const QString &address);
+QString landmarkPath(LandmarkRef landmark);
 QString bodyLandmarkLabel(const QString &address);
 
 // OSC signals (address -> value) derived from one MediaPipe result.

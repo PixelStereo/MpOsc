@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Signals.h"
+
 #include <QJsonObject>
 #include <QRectF>
 #include <QSet>
@@ -13,7 +15,7 @@ struct TrackingOverlayOptions {
     int poseVisibility = 45;
     int strokeScale = 100;
     int pointScale = 100;
-    QSet<int> hiddenBodyLandmarks;
+    QSet<QString> hiddenLandmarks;
     bool handLabels = true;
     bool handConfidence = true;
 };
@@ -21,5 +23,5 @@ struct TrackingOverlayOptions {
 void drawTrackingOverlay(QPainter &painter, const QRectF &area, const QJsonObject &result, bool mirror,
                          const TrackingOverlayOptions &options);
 
-void highlightBodyLandmark(QPainter &painter, const QRectF &area, const QJsonObject &result, bool mirror,
-                           const TrackingOverlayOptions &options, int index);
+void highlightTrackedLandmark(QPainter &painter, const QRectF &area, const QJsonObject &result, bool mirror,
+                              const TrackingOverlayOptions &options, LandmarkRef landmark);

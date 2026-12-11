@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SignalFilters.h"
+#include "Signals.h"
 #include <pxs/Devices.h>
 
 #include <QElapsedTimer>
@@ -55,8 +56,8 @@ public:
     // Told each value a live signal takes (after its filters, a bool, an int or a double as the signal is), whether or not it is sent:
     // what listens to the namespace follows it
     void setSignalFired(std::function<void(const QString &address, const QVariant &value)> callback) { signalFired = std::move(callback); }
-    void setLandmarkSelected(std::function<void(int)> callback) { landmarkSelected = std::move(callback); }
-    void setLandmarkDrawingChanged(std::function<void(const QSet<int> &)> callback);
+    void setLandmarkSelected(std::function<void(std::optional<LandmarkRef>)> callback) { landmarkSelected = std::move(callback); }
+    void setLandmarkDrawingChanged(std::function<void(const QSet<QString> &)> callback);
     void restoreLandmarkDrawing(const QSettings &settings);
     // The chain of a signal, as it is now
     FilterChain chainOf(const QString &address) const;
@@ -74,7 +75,7 @@ private:
         pxs::filterview::SignalMeter *meter = nullptr;
         QCheckBox *send = nullptr;
         QCheckBox *draw = nullptr;
-        int landmark = -1;
+        QString landmark;
         SignalFilter filter;
         bool pinned = false, initialized = false;
         QSet<quint64> sentTo;
@@ -118,7 +119,7 @@ private:
     QElapsedTimer clock;
     std::function<void(const QString &)> signalKnown;
     std::function<void(const QString &, const QVariant &)> signalFired;
-    std::function<void(int)> landmarkSelected;
-    std::function<void(const QSet<int> &)> landmarkDrawingChanged;
-    QSet<int> hiddenLandmarks;
+    std::function<void(std::optional<LandmarkRef>)> landmarkSelected;
+    std::function<void(const QSet<QString> &)> landmarkDrawingChanged;
+    QSet<QString> hiddenLandmarks;
 };

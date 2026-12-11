@@ -180,7 +180,7 @@ private slots:
         preview.showFrame(source, pose, QRectF(0.1, 0.2, 0.4, 0.4));
 
         SignalPanel panel;
-        panel.setLandmarkSelected([&](int index) { preview.highlightLandmark(index); });
+        panel.setLandmarkSelected([&](std::optional<LandmarkRef> landmark) { preview.highlightLandmark(landmark); });
         panel.resize(700, 500);
         panel.show();
         panel.update(pose);
@@ -309,8 +309,8 @@ private slots:
     void drawIsSharedByTheAxesOfOneBodyLandmark()
     {
         SignalPanel panel;
-        QSet<int> hidden;
-        panel.setLandmarkDrawingChanged([&](const QSet<int> &points) { hidden = points; });
+        QSet<QString> hidden;
+        panel.setLandmarkDrawingChanged([&](const QSet<QString> &points) { hidden = points; });
         QJsonArray points;
         for (int i = 0; i < 15; ++i) points.append(QJsonArray());
         points.append(QJsonArray{0.25, 0.50, -0.25});
@@ -326,16 +326,58 @@ private slots:
         QVERIFY(x->isChecked() && y->isChecked());
         x->setChecked(false);
         QVERIFY(!y->isChecked());
-        QVERIFY(hidden.contains(15));
+        QVERIFY(hidden.contains("/body/left/wrist"));
 
         SignalPanel restored;
-        restored.setLandmarkDrawingChanged([&](const QSet<int> &points) { hidden = points; });
-        QVERIFY(hidden.contains(15));
+        restored.setLandmarkDrawingChanged([&](const QSet<QString> &points) { hidden = points; });
+        QVERIFY(hidden.contains("/body/left/wrist"));
 
         y->setChecked(true);
         QVERIFY(x->isChecked());
         QVERIFY(hidden.isEmpty());
         QVERIFY(!QSettings().contains("draw/body/left/wrist"));
+    }
+
+    void faceAndHandsExposeDrawOnlyForTheirCoordinateSignals()
+    {
+        const QJsonArray facePoints{QJsonArray(), QJsonArray{0.50, 0.25, 0}};
+        const auto hand = [](double x, bool right) {
+            QJsonArray points{QJsonArray{x, 0.50, 0}};
+            for (int i = 1; i < 9; ++i) points.append(QJsonArray{-1, -1, 0});
+            return QJsonObject{{"right", right}, {"score", 1.0}, {"points", points}};
+        };
+        const QJsonObject tracked{{"face", QJsonArray{QJsonObject{{"points", facePoints}}}},
+                                  {"hands", QJsonArray{hand(0.25, false), hand(0.75, true)}}};
+        QSet<QString> hidden;
+        SignalPanel panel;
+        panel.setLandmarkDrawingChanged([&](const QSet<QString> &points) { hidden = points; });
+        panel.update(tracked);
+        QMap<QString, QCheckBox *> boxes;
+        for (auto *box : panel.findChildren<QCheckBox *>())
+            if (box->accessibleName().startsWith("Draw ")) boxes.insert(box->accessibleName().mid(5), box);
+        QCOMPARE(boxes.size(), 6);
+        for (const auto *path : {"/face/position/x", "/face/position/y", "/hands/left/wrist/x",
+                                 "/hands/left/wrist/y", "/hands/right/wrist/x", "/hands/right/wrist/y"})
+            QVERIFY(boxes.contains(path));
+        boxes.value("/face/position/y")->setChecked(false);
+        boxes.value("/hands/left/wrist/x")->setChecked(false);
+        QVERIFY(!boxes.value("/face/position/x")->isChecked());
+        QVERIFY(!boxes.value("/hands/left/wrist/y")->isChecked());
+        QVERIFY(boxes.value("/hands/right/wrist/y")->isChecked());
+
+        QImage image(100, 100, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        TrackingOverlayOptions options;
+        options.handLabels = options.handConfidence = false;
+        options.hiddenLandmarks = hidden;
+        QPainter painter(&image);
+        drawTrackingOverlay(painter, image.rect(), tracked, false, options);
+        highlightTrackedLandmark(painter, image.rect(), tracked, false, options,
+                                 *landmarkForSignal("/face/position/x"));
+        painter.end();
+        QCOMPARE(image.pixelColor(50, 25), QColor("#ffe087"));
+        QCOMPARE(image.pixelColor(25, 50), QColor(Qt::black));
+        QCOMPARE(image.pixelColor(75, 50), QColor("#e4edf6"));
     }
 
     void bodyTrackingRendersHeadPointsWithoutFaceTracking()
@@ -352,7 +394,7 @@ private slots:
 
         image.fill(Qt::black);
         TrackingOverlayOptions options;
-        options.hiddenBodyLandmarks.insert(0);
+        options.hiddenLandmarks.insert("/body/nose");
         QVERIFY(painter.begin(&image));
         drawTrackingOverlay(painter, image.rect(), pose, false, options);
         painter.end();
