@@ -59,6 +59,32 @@ private slots:
 
     void init() { QSettings().clear(); } // each test starts without the filters the last one saved
 
+    void aSignalShowsItsPinBeforeItHasBeenPinned()
+    {
+        SignalPanel panel;
+        panel.update(frame(0.5), {}, false);
+
+        auto *pin = panel.findChild<QToolButton *>("signalPin");
+        QVERIFY(pin);
+        QVERIFY(!pin->isChecked());
+        QVERIFY(!pin->icon().isNull());
+
+        // The global tool-button padding once squeezed the rendered pin to a dot.
+        const auto rendered = pin->grab().toImage();
+        const int minInk = qGray(QApplication::palette().color(QPalette::ButtonText).rgb()) - 20;
+        int inkPixels = 0;
+        for (int y = 0; y < rendered.height(); ++y)
+            for (int x = 0; x < rendered.width(); ++x)
+                if (qGray(rendered.pixel(x, y)) >= minInk) ++inkPixels;
+        QVERIFY(inkPixels >= 20);
+
+        const auto unpinned = pin->icon().cacheKey();
+        pin->click();
+        QVERIFY(pin->isChecked());
+        QVERIFY(!pin->icon().isNull());
+        QVERIFY(pin->icon().cacheKey() != unpinned);
+    }
+
     void aNamedLandmarkHighlightsTheSamePointInTheMirroredPreview()
     {
         QJsonArray points;

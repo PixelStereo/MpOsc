@@ -12,10 +12,11 @@ public:
     PinButton()
     {
         setCheckable(true);
-        setFixedSize(24, 24);
-        setIconSize(QSize(16, 16));
+        setFixedSize(26, 24);
+        setIconSize(QSize(20, 20));
         setCursor(Qt::PointingHandCursor);
         setObjectName("signalPin");
+        refreshIcon();
         connect(this, &QToolButton::toggled, this, [this] { refreshIcon(); });
         refreshIcon();
     }
@@ -28,7 +29,11 @@ protected:
     }
 
 private:
-    void refreshIcon() { setIcon(signalPinIcon(isChecked(), QApplication::palette().color(QPalette::Link))); }
+    void refreshIcon()
+    {
+        const auto color = QApplication::palette().color(isChecked() ? QPalette::HighlightedText : QPalette::ButtonText);
+        setIcon(signalPinIcon(isChecked(), color));
+    }
 };
 
 // A row of a signal (under its family, or alone in the pinned table), sorted by its address
