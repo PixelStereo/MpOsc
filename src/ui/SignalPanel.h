@@ -66,10 +66,6 @@ public:
     void restoreLandmarkDrawing(const QSettings &settings);
     // The chain of a signal, as it is now
     FilterChain chainOf(const QString &address) const;
-    // The detail of a signal: its chain of filters, with the signal before and after each filter. Hidden until asked (Ctrl+M)
-    void setFiltersShown(bool shown);
-    void setFiltersAction(QAction *action);
-    bool filtersShown() const;
     void selectSignal(const QString &address) { select(address); }
     // Gives a signal a chain of filters (saved), whoever makes it
     void setChainOf(const QString &address, FilterChain chain);
@@ -104,6 +100,7 @@ private:
     void setSignalSending(const QString &address, bool enabled);
     void setSignalPinned(const QString &address, bool enabled);
     void setLandmarkDrawn(const QString &point, bool enabled);
+    void setHiddenLandmarks(QSet<QString> hidden);
     void familyMenu(const QString &family, const QPoint &globalPosition);
 
     void buildDeviceManager();
@@ -117,7 +114,6 @@ private:
     std::unique_ptr<pxs::devicemanager::Context> deviceContext;
     pxs::devices::DeviceManagerWindow *deviceWindow = nullptr;
     QLineEdit *search;
-    QToolButton *filtersButton;
     QTreeWidget *table, *pinnedTable;
     QStackedWidget *filterPane;
     pxs::filterview::FilterEditor *editor;

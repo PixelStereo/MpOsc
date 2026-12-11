@@ -89,22 +89,9 @@ private slots:
         QVERIFY(pin->icon().cacheKey() != unpinned);
     }
 
-    void signalBranchesFoldIndependentlyAndFiltersHaveAButton()
+    void signalBranchesFoldIndependently()
     {
         SignalPanel panel;
-        QAction filters(QStringLiteral("Filters"), &panel);
-        filters.setCheckable(true);
-        panel.setFiltersAction(&filters);
-        const auto tools = panel.findChildren<QToolButton *>();
-        const auto button = std::find_if(tools.begin(), tools.end(), [&filters](auto *tool) {
-            return tool->defaultAction() == &filters;
-        });
-        QVERIFY(button != tools.end());
-        (*button)->click();
-        QVERIFY(panel.filtersShown());
-        (*button)->click();
-        QVERIFY(!panel.filtersShown());
-
         const QJsonObject hand{{"right", false}, {"gesture", "Victory"}};
         panel.update(QJsonObject{{"hands", QJsonArray{hand}}});
         QTreeWidgetItem *left = nullptr;
@@ -132,7 +119,6 @@ private slots:
     {
         SignalPanel panel;
         panel.show();
-        panel.setFiltersShown(true);
         const auto *empty = panel.findChild<QLabel *>("emptySignalFilters");
         const auto *editor = panel.findChild<pxs::filterview::FilterEditor *>();
         QVERIFY(empty && editor);
@@ -378,6 +364,34 @@ private slots:
         QVERIFY(!QSettings().contains("draw/body/left/wrist"));
     }
 
+    void bulkDrawAppliesBeforeLandmarksAreDetected()
+    {
+        SignalPanel panel;
+        auto *hide = panel.findChild<QPushButton *>("hideAllLandmarks");
+        auto *show = panel.findChild<QPushButton *>("showAllLandmarks");
+        QVERIFY(hide && show);
+
+        hide->click();
+        QVERIFY(QSettings().contains("draw/body/left/ankle"));
+        QVERIFY(QSettings().contains("draw/face/position"));
+        QVERIFY(QSettings().contains("draw/hands/right/wrist"));
+
+        const QJsonArray points{QJsonArray(), QJsonArray{0.5, 0.25, 0}};
+        panel.update(QJsonObject{{"face", QJsonArray{QJsonObject{{"points", points}}}}});
+        auto checks = panel.findChildren<QCheckBox *>();
+        const auto draw = std::find_if(checks.begin(), checks.end(), [](const QCheckBox *box) {
+            return box->accessibleName() == "Draw /face/position/x";
+        });
+        QVERIFY(draw != checks.end());
+        QVERIFY(!(*draw)->isChecked());
+
+        show->click();
+        QVERIFY((*draw)->isChecked());
+        QVERIFY(!QSettings().contains("draw/body/left/ankle"));
+        QVERIFY(!QSettings().contains("draw/face/position"));
+        QVERIFY(!QSettings().contains("draw/hands/right/wrist"));
+    }
+
     void faceAndHandsExposeDrawOnlyForTheirCoordinateSignals()
     {
         const QJsonArray facePoints{QJsonArray(), QJsonArray{0.50, 0.25, 0}};
@@ -589,7 +603,6 @@ private slots:
         panel.resize(900, 700);
         panel.show();
         panel.update(frame(0.0)); // the signal is there
-        panel.setFiltersShown(true);
         panel.selectSignal("/face/jawOpen");
         panel.setChainOf("/face/jawOpen", {InteractionStage::made(InteractionFilter::Curve), InteractionStage::made(InteractionFilter::Envelope)});
         auto *editor = panel.findChild<pxs::filterview::FilterEditor *>();
@@ -608,7 +621,6 @@ private slots:
         panel.resize(900, 700);
         panel.show();
         panel.update(frame(0.0));
-        panel.setFiltersShown(true);
         panel.selectSignal("/face/jawOpen");
         FilterChain three = slowChain();
         three.push_back(InteractionStage::made(InteractionFilter::Threshold));
@@ -646,24 +658,12 @@ private slots:
         QCOMPARE(editor->findChildren<QProgressBar *>("filterLevel").size(), 3); // one under each filter
     }
 
-    void filtersAreHiddenUntilAsked()
-    {
-        SignalPanel panel;
-        panel.show();
-        QVERIFY(!panel.filtersShown());
-        panel.setFiltersShown(true);
-        QVERIFY(panel.filtersShown());
-        panel.setFiltersShown(false);
-        QVERIFY(!panel.filtersShown());
-    }
-
     void aBarOverTheFirstFilterAndOneUnderEach()
     {
         SignalPanel panel;
         panel.resize(900, 600);
         panel.show();
         panel.update(frame(0.0));
-        panel.setFiltersShown(true);
         panel.selectSignal("/face/jawOpen");
         auto *editor = panel.findChild<pxs::filterview::FilterEditor *>();
         QVERIFY(editor);
@@ -709,8 +709,7 @@ private slots:
         QVERIFY(meter);
         QVERIFY(meter->format() != QString("1.000") && meter->format() != QString("—"));
         if (!qEnvironmentVariable("MPOSC_SHOT").isEmpty()) {
-            panel.setFiltersShown(true);
-            for (auto *box : panel.findChildren<QCheckBox *>()) box->setChecked(true);
+                for (auto *box : panel.findChildren<QCheckBox *>()) box->setChecked(true);
             panel.selectSignal("/face/jawOpen");
             for (int i = 0; i < 30; ++i) {
                 panel.update(frame(0.5 + 0.5 * std::sin(i / 3.0)));

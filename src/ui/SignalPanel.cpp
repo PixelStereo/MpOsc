@@ -68,26 +68,33 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     auto *controls = new QVBoxLayout(this);
     search = new QLineEdit;
     search->setPlaceholderText("Filter signals by name");
-    auto *signalActions = new QHBoxLayout;
-    auto *enableAll = new QPushButton("Enable all");
-    auto *disableAll = new QPushButton("Disable all");
-    signalActions->addWidget(search, 1);
-    signalActions->addWidget(enableAll);
-    signalActions->addWidget(disableAll);
+    auto *searchTools = new QHBoxLayout;
     auto *manageDevices = new QPushButton(QStringLiteral("Devices…"));
-    filtersButton = new QToolButton;
-    filtersButton->setText(QStringLiteral("Filters"));
-    filtersButton->setCheckable(true);
-    filtersButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    signalActions->addWidget(filtersButton);
-    signalActions->addWidget(manageDevices);
+    searchTools->addWidget(search, 1);
+    searchTools->addWidget(manageDevices);
     connect(manageDevices, &QPushButton::clicked, this, &SignalPanel::showDevices);
-    controls->addLayout(signalActions);
+
+    auto *signalActions = new QHBoxLayout;
+    auto *enableAll = new QPushButton("Send all");
+    auto *disableAll = new QPushButton("Send none");
+    auto *showAll = new QPushButton("Show all");
+    auto *hideAll = new QPushButton("Hide all");
+    showAll->setObjectName("showAllLandmarks");
+    hideAll->setObjectName("hideAllLandmarks");
+    showAll->setToolTip("Check Draw for every landmark with a signal, including undetected landmarks.");
+    hideAll->setToolTip("Clear Draw for every landmark with a signal, including undetected landmarks.");
+    for (auto *button : {enableAll, disableAll, showAll, hideAll})
+        signalActions->addWidget(button, 1);
     connect(enableAll, &QPushButton::clicked, this, [this] {
         for (auto &row : rows) row.send->setChecked(true);
     });
     connect(disableAll, &QPushButton::clicked, this, [this] {
         for (auto &row : rows) row.send->setChecked(false);
+    });
+    connect(showAll, &QPushButton::clicked, this, [this] { setHiddenLandmarks({}); });
+    connect(hideAll, &QPushButton::clicked, this, [this] {
+        const auto paths = signalLandmarkPaths();
+        setHiddenLandmarks(QSet<QString>(paths.begin(), paths.end()));
     });
     connect(search, &QLineEdit::textChanged, this, [this](const QString &text) {
         query = text;
@@ -140,15 +147,17 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     table = makeTable(false);
     pinnedTable->hide();
     auto *left = new QWidget;
+    left->setMinimumWidth(390);
     auto *tables = new QVBoxLayout(left);
     tables->setContentsMargins(0, 0, 0, 0);
+    tables->addLayout(searchTools);
+    tables->addLayout(signalActions);
     tables->addWidget(pinnedTable);
     tables->addWidget(table, 1);
     using pxs::filterview::FilterEditor;
     pxs::filterview::setMenuWatcher([](QMenu *menu) { HoverHints::watch(menu); });
     filterPane = new QStackedWidget;
     filterPane->setMinimumWidth(250);
-    filterPane->hide(); // opened with Ctrl+M
     auto *emptyFilters = new QLabel(QStringLiteral("Select a signal to edit its filters"));
     emptyFilters->setObjectName("emptySignalFilters");
     emptyFilters->setAlignment(Qt::AlignCenter);
@@ -158,7 +167,6 @@ SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
     filterPane->addWidget(emptyFilters);
     editor = new FilterEditor;
     filterPane->addWidget(editor);
-    connect(filtersButton, &QToolButton::toggled, this, &SignalPanel::setFiltersShown);
     auto *split = new QSplitter(Qt::Horizontal);
     split->setChildrenCollapsible(false);
     split->addWidget(left);
@@ -377,17 +385,24 @@ void SignalPanel::setSignalPinned(const QString &address, bool enabled)
 
 void SignalPanel::setLandmarkDrawn(const QString &point, bool enabled)
 {
-    if (enabled == !hiddenLandmarks.contains(point)) return;
+    auto hidden = hiddenLandmarks;
+    if (enabled) hidden.remove(point);
+    else hidden.insert(point);
+    setHiddenLandmarks(std::move(hidden));
+}
+
+void SignalPanel::setHiddenLandmarks(QSet<QString> hidden)
+{
+    if (hidden == hiddenLandmarks) return;
+    const auto shown = hiddenLandmarks - hidden;
+    const auto concealed = hidden - hiddenLandmarks;
     QSettings settings;
-    if (enabled) {
-        hiddenLandmarks.remove(point);
-        settings.remove("draw" + point);
-    } else {
-        hiddenLandmarks.insert(point);
-        settings.setValue("draw" + point, false);
-    }
+    for (const auto &point : shown) settings.remove("draw" + point);
+    for (const auto &point : concealed) settings.setValue("draw" + point, false);
+    hiddenLandmarks = std::move(hidden);
     updateLandmarkDrawing();
-    if (signalControlChanged) signalControlChanged(point + "/draw");
+    if (signalControlChanged)
+        for (const auto &point : shown | concealed) signalControlChanged(point + "/draw");
 }
 
 void SignalPanel::setLandmarkDrawingChanged(std::function<void(const QSet<QString> &)> callback)
@@ -533,7 +548,7 @@ void SignalPanel::select(const QString &address)
     selected = address;
     editor->setSignal(filterSignal(address), row->filter.chain());
     filterPane->setCurrentWidget(editor);
-    row->filter.setTraced(filtersShown());
+    row->filter.setTraced(true);
 }
 
 void SignalPanel::setChainOf(const QString &address, FilterChain chain)
@@ -541,18 +556,6 @@ void SignalPanel::setChainOf(const QString &address, FilterChain chain)
     setChain(address, std::move(chain), true);
     if (address == selected) editor->setSignal(filterSignal(address), chainOf(address));
 }
-
-void SignalPanel::setFiltersShown(bool shown)
-{
-    filtersButton->setChecked(shown);
-    filterPane->setVisible(shown);
-    const auto row = rows.find(selected);
-    if (row != rows.end()) row->filter.setTraced(shown);
-}
-
-void SignalPanel::setFiltersAction(QAction *action) { filtersButton->setDefaultAction(action); }
-
-bool SignalPanel::filtersShown() const { return !filterPane->isHidden(); }
 
 void SignalPanel::setChain(const QString &address, FilterChain chain, bool save)
 {

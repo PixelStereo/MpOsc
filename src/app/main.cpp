@@ -280,7 +280,7 @@ public:
         previewLayout->setContentsMargins(0, 0, 0, 0);
         previewLayout->setSpacing(7);
         previewLayout->addWidget(picture, 1);
-        auto *previewTools = new QHBoxLayout;
+        auto *previewTools = new QGridLayout;
         auto *roi = new QPushButton("Draw ROI");
         auto *resetRoi = new QPushButton("Reset ROI");
         auto *mirror = new QPushButton("Mirror");
@@ -296,21 +296,22 @@ public:
         previewLandmarks = overlay;
         connect(mirror, &QPushButton::toggled, picture, [this](bool on) { picture->mirror = on; picture->update(); });
         connect(overlay, &QPushButton::toggled, picture, [this](bool on) { picture->showLandmarks = on; picture->update(); });
-        previewTools->addWidget(roi);
-        previewTools->addWidget(resetRoi);
-        previewTools->addStretch();
-        previewTools->addWidget(mirror);
-        previewTools->addWidget(overlay);
+        previewTools->addWidget(roi, 0, 0);
+        previewTools->addWidget(resetRoi, 0, 1);
+        previewTools->setColumnStretch(2, 1);
+        previewTools->addWidget(mirror, 0, 3);
+        previewTools->addWidget(overlay, 0, 4);
+        previewTools->addWidget(landmarkSettingsButton(), 1, 4);
         auto *outputTools = new QHBoxLayout;
-        outputTools->addWidget(landmarkSettingsButton());
+        outputTools->addWidget(new QLabel("Video outputs"));
         outputTools->addStretch();
 #ifdef Q_OS_MACOS
-        outputTools->addWidget(outputButton("Syphon Output", "syphon", sharedOutput, openSyphonOutput));
+        outputTools->addWidget(outputButton("Syphon", "syphon", sharedOutput, openSyphonOutput));
 #elif defined(Q_OS_WIN)
-        outputTools->addWidget(outputButton("Spout Output", "spout", sharedOutput, openSpoutOutput));
+        outputTools->addWidget(outputButton("Spout", "spout", sharedOutput, openSpoutOutput));
 #endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
-        outputTools->addWidget(outputButton("OMT Output", "omt", omtOutput, openOmtOutput));
+        outputTools->addWidget(outputButton("OMT", "omt", omtOutput, openOmtOutput));
 #endif
         loadPreviewOptions(settings);
         resolution = new QLabel("No video frame");
@@ -332,13 +333,9 @@ public:
         picture->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
         split->addWidget(previewPanel);
         signalPanel = new SignalPanel(nullptr, QStringLiteral(MPOSC_APP_NAME));
-        signalPanel->setFiltersAction(filtersAction);
         split->addWidget(signalPanel);
-        filtersAction->setChecked(settings.value("window/filters", false).toBool());
-        signalPanel->setFiltersShown(filtersAction->isChecked());
-        connect(filtersAction, &QAction::toggled, this, [this](bool shown) { signalPanel->setFiltersShown(shown); });
         if (!split->restoreState(settings.value("window/split").toByteArray()))
-            split->setSizes({520, 600});
+            split->setSizes({375, 735});
         layout->addWidget(split, 1);
         status = new QLabel("Ready");
         hint = new QLabel;
@@ -510,7 +507,6 @@ public:
     void storeSettings(QSettings &settings)
     {
         settings.setValue("window/search", signalPanel->filter());
-        settings.setValue("window/filters", filtersAction->isChecked());
         settings.setValue("window/geometry", saveGeometry());
         settings.setValue("window/split", split->saveState());
         if (cameraChoice->currentIndex() >= 0)
@@ -526,7 +522,7 @@ public:
         settings.setValue("window/mirror", previewMirror->isChecked());
         settings.setValue("window/landmarks", previewLandmarks->isChecked());
         settings.setValue("video/roi", picture->roi);
-        for (const auto &[key, field] : previewFields) settings.setValue(key, field->value());
+        for (const auto &entry : previewFields) settings.setValue(entry.key, *entry.value);
         settings.setValue("overlay/hands", landmarkHands->currentIndex());
         settings.setValue("overlay/handLabels", landmarkLabels->isChecked());
         settings.setValue("overlay/handConfidence", landmarkConfidence->isChecked());
@@ -578,15 +574,18 @@ private:
     void percentField(QFormLayout *form, const QString &label, const QString &key,
                       int &value, int minimum = 0, int maximum = 100)
     {
-        auto *field = new QSpinBox;
+        auto *field = new SliderField;
+        field->setDecimals(0);
         field->setRange(minimum, maximum);
+        field->setSingleStep(1);
+        field->setMinimumWidth(180);
+        field->setAccessibleName(label);
         field->setSuffix(" %");
         field->setValue(value);
-        field->setProperty("defaultValue", value);
         form->addRow(label, field);
-        previewFields.emplace_back(key, field);
-        connect(field, &QSpinBox::valueChanged, this, [this, &value](int percent) {
-            value = percent;
+        previewFields.push_back({key, field, &value, value});
+        connect(field, &SliderField::valueEdited, this, [this, &value](double percent) {
+            value = qRound(percent);
             picture->update();
         });
     }
@@ -653,8 +652,11 @@ private:
 
     void loadPreviewOptions(const QSettings &settings)
     {
-        for (const auto &[key, field] : previewFields)
-            field->setValue(settings.value(key, field->property("defaultValue")).toInt());
+        for (const auto &entry : previewFields) {
+            entry.field->setValue(settings.value(entry.key, entry.defaultValue).toInt());
+            *entry.value = qRound(entry.field->value());
+        }
+        picture->update();
         landmarkHands->setCurrentIndex(qBound(0, settings.value("overlay/hands", 0).toInt(), landmarkHands->count() - 1));
         landmarkLabels->setChecked(settings.value("overlay/handLabels", true).toBool());
         landmarkConfidence->setChecked(settings.value("overlay/handConfidence", true).toBool());
@@ -723,13 +725,6 @@ private:
         auto *saveAs = file->addAction("Save &As…");
         saveAs->setShortcut(QKeySequence::SaveAs);
         connect(saveAs, &QAction::triggered, this, [this] { saveConfiguration(true); });
-
-        auto *view = bar->addMenu("&View");
-        filtersAction = view->addAction("&Filters");
-        filtersAction->setCheckable(true);
-        filtersAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M)); // Command on a Mac
-        filtersAction->setToolTip("The filters of the selected signal, with the signal before and after each one");
-        HoverHints::watch(view);
 
         auto *window = bar->addMenu("&Window");
         auto *deviceManager = window->addAction("Device Manager");
@@ -833,7 +828,6 @@ private:
         signalPanel->clear();
         restoreGeometry(local.value("window/geometry").toByteArray());
         split->restoreState(local.value("window/split").toByteArray());
-        filtersAction->setChecked(local.value("window/filters", false).toBool());
         const int camera = cameraChoice->findData(local.value("video/cameraId").toByteArray());
         cameraChoice->setCurrentIndex(camera >= 0 ? camera : (cameraChoice->count() > 0 ? 0 : -1));
 #ifdef Q_OS_MACOS
@@ -1181,10 +1175,15 @@ private:
     double frameRate = -1;
     int frameCount = 0;
     Output sharedOutput, omtOutput;
-    std::vector<std::pair<QString, QSpinBox *>> previewFields;
+    struct PreviewField {
+        QString key;
+        SliderField *field;
+        int *value;
+        int defaultValue;
+    };
+    std::vector<PreviewField> previewFields;
     QComboBox *landmarkHands;
     QCheckBox *landmarkLabels, *landmarkConfidence;
-    QAction *filtersAction;
     VideoInput video;
     MediaPipeClient mediapipe;
     QTimer timer;

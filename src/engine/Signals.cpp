@@ -97,6 +97,12 @@ QString landmarkPath(LandmarkRef landmark)
     return {};
 }
 
+QStringList signalLandmarkPaths()
+{
+    QStringList paths{facePosition.toString(), leftWrist.toString(), rightWrist.toString()};
+    for (const auto *name : poseLandmarks) paths.append(posePrefix + QLatin1String(name));
+    return paths;
+}
 
 QString bodyLandmarkLabel(const QString &address)
 {

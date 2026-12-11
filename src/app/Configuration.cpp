@@ -42,7 +42,7 @@ constexpr Field outputFields[] = {
     {"enabled", Kind::Boolean}, {"videoOpacity", Kind::Integer}, {"landmarkOpacity", Kind::Integer},
 };
 constexpr Field windowFields[] = {
-    {"search", Kind::Text}, {"filters", Kind::Boolean}, {"mirror", Kind::Boolean}, {"landmarks", Kind::Boolean},
+    {"search", Kind::Text}, {"mirror", Kind::Boolean}, {"landmarks", Kind::Boolean},
     {"geometry", Kind::Bytes}, {"split", Kind::Bytes},
 };
 constexpr Field oscFields[] = {{"muted", Kind::Boolean}};
