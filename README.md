@@ -21,7 +21,7 @@ No suit, no sensors, no cloud: tracking runs on your machine.</p>
 - **🎛 Shape every signal.** Smooth, delay, hold, debounce, envelope… each signal has its own chain of filters, with a bar under every step so you see what it does.
 - **💡 Configure OSC receivers.** Press **Cmd+K** (**Ctrl+K** on Windows) for the Device Manager.
 - **📺 Show your work.** Publish **MpOsc Landmarks** over NDI, OMT, Syphon (macOS) or Spout (Windows). Adjust video and landmark opacity independently, including landmarks alone on a transparent background.
-- **💾 Keep your setup** in a versioned JSON `.mposc` file. Older INI-based `.mposc` files still open and are saved as JSON on the next save. Opening a configuration restores the selected source and resumes a running movie loop at its saved position. If the file moved, choose **Relink…** to locate it.
+- **💾 Keep your setup** in a versioned JSON `.mposc` file. Opening a configuration restores the selected source and resumes a running movie loop at its saved position. If the file moved, choose **Relink…** to locate it.
 
 ## First minute
 
@@ -46,7 +46,8 @@ MpOsc is an OSCQuery device like every other Pixel Stereo application: it announ
 
 | Address | What |
 |---|---|
-| `/detection/confidence`, `/detection/tracking`, `/detection/hands` | the detection thresholds |
+| `/detection/confidence`, `/detection/tracking` | OSC floats from 0.0 to 1.0, default 0.5 |
+| `/detection/hands` | maximum hands, 1 or 2 |
 | `/analysis/size` | the size of the copy the detection runs on |
 | `/tracking/face`, `/tracking/hands`, `/tracking/body` | what to track |
 | `/preview/mirror`, `/preview/landmarks` | the preview |
@@ -59,9 +60,39 @@ Writing a control address does exactly what a click does. Presence and gesture a
 
 ## Build from source
 
-Initialize the SDKs with `git submodule update --init --recursive`, then run `./build.sh`. Requires Qt 6, CMake, a C++17 compiler and Python. The script prepares MediaPipe and OMT, checks inference and opens MpOsc; use `--no-run` to build without opening it.
+Initialize the SDKs with `git submodule update --init --recursive`, then run `./build.sh`. Requires Qt 6, CMake, a C++20 compiler and Python. The script prepares MediaPipe and OMT, checks inference and opens MpOsc; use `--no-run` to build without opening it.
 
 ## License
 
 AGPL-3.0, see [LICENSE](LICENSE). A [Pixel Stereo](https://github.com/PixelStereo) project.
 
+
+## Running without a display
+
+Build from a checkout with recursive submodules and Qt 6 Core, Gui and Multimedia.
+The service uses QCoreApplication and does not link Qt Widgets.
+
+```sh
+cmake -S . -B build-cli -DMPOSC_BUILD_GUI=OFF
+cmake --build build-cli --target mposc-cli
+build-cli/mposc-cli --describe
+python3 scripts/setup_mediapipe.py --directory build-cli/mediapipe
+build-cli/mposc-cli --input camera:0 --target 127.0.0.1:9000
+build-cli/mposc-cli --input clip.mp4 --seconds 30
+```
+
+Place the mediapipe folder beside the executable for multi-configuration builds.
+Use `--replay results.jsonl` for one recorded worker result per line at 30 Hz
+without installing MediaPipe. The service publishes raw tracking signals and
+exposes detection and tracking controls. Desktop projects, filters and video
+outputs are outside this first version.
+
+By default, OSC (47821) and OSCQuery (47822) listen on localhost. Use
+`--osc-port 0 --http-port 0` for automatic ports or `--lan` on a trusted network.
+Send detection thresholds directly as OSC floats, e.g. 0.75. The same values
+are saved as `video.detectionThreshold` and `video.trackingThreshold` and passed
+directly to MediaPipe. The project format is version 3.
+
+To test the shared detection model without Qt, configure with both
+`-DMPOSC_BUILD_GUI=OFF -DMPOSC_BUILD_HEADLESS=OFF`, build
+`mposc_detection_test` and run CTest.

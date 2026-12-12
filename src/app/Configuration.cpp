@@ -14,8 +14,8 @@
 namespace mposc {
 namespace {
 
-constexpr int version = 2;
-enum class Kind { Boolean, Integer, Text, Bytes, Rectangle };
+constexpr int version = 3;
+enum class Kind { Boolean, Threshold, Integer, Text, Bytes, Rectangle };
 
 struct Field {
     const char *name;
@@ -24,8 +24,8 @@ struct Field {
 
 constexpr Field videoFields[] = {
     {"inputMode", Kind::Text}, {"cameraId", Kind::Bytes}, {"cameraQuality", Kind::Integer},
-    {"trackingMask", Kind::Integer}, {"sharedFlip", Kind::Boolean}, {"minDetection", Kind::Integer},
-    {"minTracking", Kind::Integer}, {"maxHands", Kind::Integer}, {"analysisEdge", Kind::Integer},
+    {"trackingMask", Kind::Integer}, {"sharedFlip", Kind::Boolean}, {"detectionThreshold", Kind::Threshold},
+    {"trackingThreshold", Kind::Threshold}, {"maxHands", Kind::Integer}, {"analysisEdge", Kind::Integer},
     {"roi", Kind::Rectangle},
 };
 constexpr Field sourceFields[] = {
@@ -58,6 +58,7 @@ QJsonValue encodeValue(const QVariant &value, Kind kind)
 {
     switch (kind) {
     case Kind::Boolean: return value.toBool();
+    case Kind::Threshold: return value.toDouble();
     case Kind::Integer: return QJsonValue(value.toLongLong());
     case Kind::Text: return value.toString();
     case Kind::Bytes: return QString::fromLatin1(value.toByteArray().toBase64());
@@ -73,6 +74,9 @@ QVariant decodeValue(const QJsonValue &value, Kind kind)
 {
     switch (kind) {
     case Kind::Boolean: return value.isBool() ? QVariant(value.toBool()) : QVariant();
+    case Kind::Threshold:
+        if (!value.isDouble() || value.toDouble() < 0 || value.toDouble() > 1) return {};
+        return value.toDouble();
     case Kind::Integer: {
         constexpr auto invalid = std::numeric_limits<qint64>::min();
         const auto number = value.toInteger(invalid);
@@ -125,7 +129,7 @@ bool readSection(const QJsonObject &object, const QString &prefix, const Field (
     return true;
 }
 
-QJsonObject snapshot(const QSettings &settings, const QString &projectFile = {})
+QJsonObject snapshot(const QSettings &settings, const QString &projectFile)
 {
     auto window = section(settings, "window/", windowFields);
     QJsonObject collapsed, signalObjects, draw, outputs;
@@ -289,12 +293,6 @@ std::optional<QVariantMap> readConfigurationFile(const QString &path, QString &e
         return std::nullopt;
     }
     if (bytes.startsWith("\xef\xbb\xbf")) bytes.remove(0, 3);
-    const auto content = bytes.trimmed();
-    if (content.startsWith('[') || content.startsWith(';') || content.startsWith('#')) {
-        const QSettings legacy(path, QSettings::IniFormat);
-        if (legacy.value("formatVersion").toInt() == 1 && legacy.status() == QSettings::NoError)
-            return readSnapshot(snapshot(legacy), error);
-    }
     QJsonParseError parseError;
     const auto json = QJsonDocument::fromJson(bytes, &parseError);
     if (!json.isObject()) {
