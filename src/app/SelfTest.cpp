@@ -24,9 +24,9 @@ int runSelfTest()
         return 1;
     }
     const QByteArray pixels(128 * 128 * 4, '\0');
-    worker.write(QByteArray("128 128 14 40 60 1 0 1\n") + pixels);
-    worker.write(QByteArray("128 128 14 40 60 1 0 2\n") + pixels);
-    worker.write(QByteArray("128 128 14 50 50 2 1 3\n") + pixels);
+    worker.write(QByteArray("128 128 14 0.4 0.6 1 0 1\n") + pixels);
+    worker.write(QByteArray("128 128 14 0.4 0.6 1 0 2\n") + pixels);
+    worker.write(QByteArray("128 128 14 0.5 0.5 2 1 3\n") + pixels);
     worker.closeWriteChannel();
     if (!worker.waitForFinished(60000)) {
         qCritical().noquote() << "MediaPipe self-test did not finish:" << worker.errorString();

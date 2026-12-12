@@ -5,7 +5,7 @@
 
 inline QByteArray detectionPacket(const DetectionOptions &options)
 {
-    return QByteArray::number(options.confidence) + ' ' + QByteArray::number(options.tracking) + ' ' + QByteArray::number(options.hands);
+    return QByteArray::number(options.confidence, 'g', 9) + ' ' + QByteArray::number(options.tracking, 'g', 9) + ' ' + QByteArray::number(options.hands);
 }
 
 inline QImage analysisFrame(QImage frame, int edge)

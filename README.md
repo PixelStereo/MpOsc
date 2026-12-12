@@ -21,7 +21,7 @@ No suit, no sensors, no cloud: tracking runs on your machine.</p>
 - **🎛 Shape every signal.** Smooth, delay, hold, debounce, envelope… each signal has its own chain of filters, with a bar under every step so you see what it does.
 - **💡 Configure OSC receivers.** Press **Cmd+K** (**Ctrl+K** on Windows) for the Device Manager.
 - **📺 Show your work.** Publish **MpOsc Landmarks** over NDI, OMT, Syphon (macOS) or Spout (Windows). Adjust video and landmark opacity independently, including landmarks alone on a transparent background.
-- **💾 Keep your setup** in a versioned JSON `.mposc` file. Older INI-based `.mposc` files still open and are saved as JSON on the next save. Opening a configuration restores the selected source and resumes a running movie loop at its saved position. If the file moved, choose **Relink…** to locate it.
+- **💾 Keep your setup** in a versioned JSON `.mposc` file. Opening a configuration restores the selected source and resumes a running movie loop at its saved position. If the file moved, choose **Relink…** to locate it.
 
 ## First minute
 
@@ -46,7 +46,7 @@ MpOsc is an OSCQuery device like every other Pixel Stereo application: it announ
 
 | Address | What |
 |---|---|
-| `/detection/confidence`, `/detection/tracking` | integer percentages from 0 to 100, default 50 |
+| `/detection/confidence`, `/detection/tracking` | OSC floats from 0.0 to 1.0, default 0.5 |
 | `/detection/hands` | maximum hands, 1 or 2 |
 | `/analysis/size` | the size of the copy the detection runs on |
 | `/tracking/face`, `/tracking/hands`, `/tracking/body` | what to track |
@@ -89,8 +89,9 @@ outputs are outside this first version.
 
 By default, OSC (47821) and OSCQuery (47822) listen on localhost. Use
 `--osc-port 0 --http-port 0` for automatic ports or `--lan` on a trusted network.
-Controllers using normalized detection thresholds must now send OSC integers,
-e.g. 75 for 75%. Saved settings already use percentages.
+Send detection thresholds directly as OSC floats, e.g. 0.75. The same values
+are saved as `video.detectionThreshold` and `video.trackingThreshold` and passed
+directly to MediaPipe. The project format is version 3.
 
 To test the shared detection model without Qt, configure with both
 `-DMPOSC_BUILD_GUI=OFF -DMPOSC_BUILD_HEADLESS=OFF`, build

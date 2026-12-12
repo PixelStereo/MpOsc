@@ -2,16 +2,17 @@
 
 #include <pxs/core/tree/bind.h>
 
-// OSC, sliders, settings and worker packets share integer percentages.
+// OSC, sliders, settings and worker packets share native MediaPipe thresholds.
 struct DetectionOptions {
-    int confidence = 50, tracking = 50, hands = 2;
+    float confidence = 0.5f, tracking = 0.5f;
+    int hands = 2;
 
     static void describe(auto &b)
     {
-        b.field("confidence", &DetectionOptions::confidence).range(0, 100).byDefault(50).description =
-            "Confidence needed to acquire a new subject (%)";
-        b.field("tracking", &DetectionOptions::tracking).range(0, 100).byDefault(50).description =
-            "Confidence needed to keep tracking between frames (%)";
+        b.field("confidence", &DetectionOptions::confidence).range(0, 1).byDefault(0.5f).description =
+            "Confidence needed to acquire a new subject";
+        b.field("tracking", &DetectionOptions::tracking).range(0, 1).byDefault(0.5f).description =
+            "Confidence needed to keep tracking between frames";
         b.field("hands", &DetectionOptions::hands).range(1, 2).byDefault(2).description = "Maximum simultaneous hand detections";
     }
 };

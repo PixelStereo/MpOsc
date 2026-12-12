@@ -146,14 +146,19 @@ def run(folder):
 
     reply({"ready": True})
     for line in sys.stdin.buffer:
-        width, height, mask, detection, tracking, max_hands, generation, frame_id = map(int, line.split())
+        fields = line.split()
+        width, height, mask = map(int, fields[:3])
+        detection, tracking = map(float, fields[3:5])
+        max_hands, generation, frame_id = map(int, fields[5:])
         if width <= 0 or height <= 0:
             raise ValueError("Invalid frame size")
         data = sys.stdin.buffer.read(width * height * 4)
         if len(data) != width * height * 4:
             break
         try:
-            requested = (max(0, min(100, detection)) / 100, max(0, min(100, tracking)) / 100,
+            if not (0 <= detection <= 1 and 0 <= tracking <= 1):
+                raise ValueError("Thresholds must be in [0, 1]")
+            requested = (detection, tracking,
                          max(1, min(2, max_hands)), generation)
             rgba = np.frombuffer(data, dtype=np.uint8).reshape(height, width, 4)
             if configuration != requested:
@@ -188,6 +193,9 @@ def run(folder):
             reply(result)
         except Exception as error:
             reply({"frame_id": frame_id, "error": str(error)})
+    for detector in tasks.values():
+        with suppress(Exception):
+            detector.close()
 
 
 if __name__ == "__main__":

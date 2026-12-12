@@ -36,10 +36,10 @@ with tempfile.TemporaryDirectory() as folder, socket.socket(type=socket.SOCK_DGR
 
         assert b"/face/present" in receiver.recv(65535)
         assert read("/face/present")["VALUE"] == [False]
-        for field, value in (("confidence", 84), ("tracking", 1)):
+        for field, value in (("confidence", 0.8125), ("tracking", 0.125)):
             path = "/detection/" + field
             address = path.encode() + b"\0"
-            packet = address + bytes(-len(address) % 4) + b",i\0\0" + struct.pack(">i", value)
+            packet = address + bytes(-len(address) % 4) + b",f\0\0" + struct.pack(">f", value)
             receiver.sendto(packet, (host, osc))
             deadline = time.monotonic() + 2
             while read(path)["VALUE"] != [value]:

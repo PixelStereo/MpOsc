@@ -203,6 +203,8 @@ private slots:
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         QSettings settings(directory.filePath("local.ini"), QSettings::IniFormat);
+        settings.setValue("video/detectionThreshold", 0.8125f);
+        settings.setValue("video/trackingThreshold", 0.125f);
         const QByteArray cameraId("camera\0id", 9);
         const QRectF roi(0.125, 0.125, 0.5, 0.5);
         const QString filtersKey = QStringLiteral("signals/body/left/wrist/x/filters");
@@ -236,7 +238,7 @@ private slots:
         QFile file(path);
         QVERIFY(file.open(QIODevice::ReadOnly));
         const auto json = QJsonDocument::fromJson(file.readAll()).object();
-        QCOMPARE(json.value("version").toInt(), 2);
+        QCOMPARE(json.value("version").toInt(), 3);
         QVERIFY(json.value("devices").toObject().value("endpoints").isArray());
         const auto signal = json.value("signals").toObject().value("/body/left/wrist/x").toObject();
         QVERIFY(signal.value("send").toBool());
@@ -252,6 +254,8 @@ private slots:
 
         const auto restored = mposc::readConfigurationFile(path, error);
         QVERIFY2(restored.has_value(), qPrintable(error));
+        QCOMPARE(restored->value("video/detectionThreshold").toFloat(), 0.8125f);
+        QCOMPARE(restored->value("video/trackingThreshold").toFloat(), 0.125f);
         QCOMPARE(restored->value("video/cameraId").toByteArray(), cameraId);
         QCOMPARE(restored->value("video/roi").toRectF(), roi);
         QCOMPARE(mposc::resolveVideoPath(path, restored->value("source/file").toString()), clip);
@@ -310,29 +314,15 @@ private slots:
         QVERIFY(!restored->value("draw/face/position").toBool());
     }
 
-    void legacyConfigurationsStillOpenAndInvalidJsonIsRejected()
+    void invalidConfigurationIsRejected()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
-        const auto legacyPath = directory.filePath("legacy.mposc");
-        {
-            QSettings legacy(legacyPath, QSettings::IniFormat);
-            legacy.setValue("formatVersion", 1);
-            legacy.setValue("video/trackingMask", 8);
-            legacy.setValue("signals/body/left/wrist/x/send", true);
-            legacy.setValue("signals/body/landmark/15/x/send", true);
-        }
         QString error;
-        const auto legacy = mposc::readConfigurationFile(legacyPath, error);
-        QVERIFY2(legacy.has_value(), qPrintable(error));
-        QCOMPARE(legacy->value("video/trackingMask").toInt(), 8);
-        QVERIFY(legacy->value("signals/body/left/wrist/x/send").toBool());
-        QVERIFY(!legacy->contains("signals/body/landmark/15/x/send"));
-
         const auto invalidPath = directory.filePath("invalid.mposc");
         QFile invalid(invalidPath);
         QVERIFY(invalid.open(QIODevice::WriteOnly));
-        QVERIFY(invalid.write(R"({"format":"mposc","version":2,"video":{"roi":"invalid"}})") > 0);
+        QVERIFY(invalid.write(R"({"format":"mposc","version":3,"video":{"roi":"invalid"}})") > 0);
         invalid.close();
         QVERIFY(!mposc::readConfigurationFile(invalidPath, error));
         QVERIFY(error.contains("video/roi"));

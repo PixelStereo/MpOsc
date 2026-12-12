@@ -240,22 +240,22 @@ public:
                                const char *path) {
             auto *slider = new SliderField;
             slider->setRange(min, max);
-            slider->setDecimals(0);
-            slider->setSingleStep(1);
+            slider->setDecimals(max == 1 ? 4 : 0);
+            slider->setSingleStep(max == 1 ? 0.01 : 1);
             slider->setMinimumWidth(170);
             slider->setMaximumWidth(220);
             slider->setAccessibleName(label);
             slider->setToolTip(tip);
             detection->addWidget(captioned(label, slider), 0, Qt::AlignTop);
             connect(slider, &SliderField::editingFinished, this, [this, path, slider](double value) {
-                tree.write(path, {qRound(value)});
+                tree.write(path, {value});
                 if (const auto *node = tree.find(path)) slider->setValue(node->get().front().number().value());
             });
             return slider;
         };
-        minDetection = field("Min detection", "Confidence needed to acquire a new subject.", 100, 0,
+        minDetection = field("Min detection", "Confidence needed to acquire a new subject.", 1, 0,
                              "/detection/confidence");
-        minTracking = field("Min tracking", "Confidence needed to keep tracking between frames.", 100, 0,
+        minTracking = field("Min tracking", "Confidence needed to keep tracking between frames.", 1, 0,
                             "/detection/tracking");
         maxHands = field("Max hands", "Maximum simultaneous hand detections.", 2, 1,
                          "/detection/hands");
@@ -514,8 +514,8 @@ public:
         settings.setValue("video/trackingMask", trackingMask());
         settings.setValue("video/sharedFlip", video.sharedFlip());
         if (const auto *mode = inputModes->checkedButton()) settings.setValue("video/inputMode", mode->property("sourceKey"));
-        settings.setValue("video/minDetection", detectionOptions.confidence);
-        settings.setValue("video/minTracking", detectionOptions.tracking);
+        settings.setValue("video/detectionThreshold", detectionOptions.confidence);
+        settings.setValue("video/trackingThreshold", detectionOptions.tracking);
         settings.setValue("video/maxHands", detectionOptions.hands);
         settings.setValue("video/analysisEdge", analysisEdge);
         settings.setValue("video/cameraQuality", cameraQuality->currentData());
@@ -769,8 +769,8 @@ private:
 
     void loadDetectionOptions(const QSettings &settings)
     {
-        detectionOptions.confidence = std::clamp(settings.value("video/minDetection", 50).toInt(), 0, 100);
-        detectionOptions.tracking = std::clamp(settings.value("video/minTracking", 50).toInt(), 0, 100);
+        detectionOptions.confidence = std::clamp(settings.value("video/detectionThreshold", 0.5f).toFloat(), 0.f, 1.f);
+        detectionOptions.tracking = std::clamp(settings.value("video/trackingThreshold", 0.5f).toFloat(), 0.f, 1.f);
         detectionOptions.hands = std::clamp(settings.value("video/maxHands", 2).toInt(), 1, 2);
         minDetection->setValue(detectionOptions.confidence);
         minTracking->setValue(detectionOptions.tracking);
@@ -1238,11 +1238,6 @@ int main(int argc, char **argv)
 #endif
     applyInterfacePalette(app);
     if (app.arguments().contains("--check-mediapipe")) return runSelfTest();
-    QSettings settings;
-    if (settings.allKeys().isEmpty()) {
-        const QSettings legacy("PixelStereo", "MP_OSC");
-        for (const auto &key : legacy.allKeys()) settings.setValue(key, legacy.value(key));
-    }
     Window window;
     window.show();
     return app.exec();
