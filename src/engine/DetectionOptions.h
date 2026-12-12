@@ -2,7 +2,6 @@
 
 #include <pxs/core/tree/bind.h>
 
-
 // OSC, sliders, settings and worker packets share integer percentages.
 struct DetectionOptions {
     int confidence = 50, tracking = 50, hands = 2;
@@ -24,8 +23,10 @@ inline pxs::core::tree::Binding mountDetection(pxs::core::tree::Tree &tree, Dete
     auto update = tree.beginUpdate();
     auto binding = pxs::core::tree::bind(tree, "/detection", options);
     if (!binding) return binding;
-    for (const auto &entry : tree.find("/detection")->children()) {
-        auto &node = *entry.second;
+    for (const auto *path : {"/detection/confidence", "/detection/tracking", "/detection/hands"}) {
+        auto &node = *tree.find(path);
+        // Tree::reset already notifies observers. Keep its setter independent of OSC feedback.
+        node.reset = [&node, set = node.set] { return set(node.defaultValue()); };
         node.set = [&tree, path = node.path(), get = node.get, set = std::move(node.set)](const auto &args) {
             const auto before = get();
             if (!set(args)) return false;

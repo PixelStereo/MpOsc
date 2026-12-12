@@ -23,6 +23,7 @@ int main()
     if (service.apply(osc::Message{"/detection/confidence", "i", {84}}) != 1) return 4;
     if (first.confidence != 84 || second.confidence != first.confidence) return 5;
     if (tree::describeJson(desktop) != tree::describeJson(service)) return 6;
+    if (!desktop.reset("/detection/confidence") || first.confidence != 50 || seen != 2) return 11;
     if (desktop.write("/detection/hands", {0}) != tree::WriteResult::Changed || first.hands != 1) return 7;
     desktop.setLocked("/detection/tracking", true);
     if (desktop.write("/detection/tracking", {1}) != tree::WriteResult::Rejected || first.tracking != 50) return 8;
