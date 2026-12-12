@@ -1,3 +1,4 @@
+#include "AnalysisFrame.h"
 #include "OscCodec.h"
 #include "SliderField.h"
 #include "Destinations.h"
@@ -49,15 +50,6 @@
 #include <cmath>
 
 namespace {
-
-struct DetectionOptions {
-    int confidence = 50, tracking = 50, hands = 2;
-
-    QByteArray packet() const
-    {
-        return QByteArray::number(confidence) + ' ' + QByteArray::number(tracking) + ' ' + QByteArray::number(hands);
-    }
-};
 
 class Window : public QWidget {
 public:
@@ -245,30 +237,34 @@ public:
         detection->addLayout(buttonColumn);
         detection->addSpacing(16);
         const auto field = [&](const QString &label, const QString &tip, int max, int min,
-                               int DetectionOptions::*member, int scale) {
+                               const char *path) {
             auto *slider = new SliderField;
-            slider->setRange(double(min) / scale, double(max) / scale);
-            slider->setDecimals(scale == 1 ? 0 : 2);
-            slider->setSingleStep(scale == 1 ? 1 : .01);
+            slider->setRange(min, max);
+            slider->setDecimals(0);
+            slider->setSingleStep(1);
             slider->setMinimumWidth(170);
             slider->setMaximumWidth(220);
             slider->setAccessibleName(label);
             slider->setToolTip(tip);
             detection->addWidget(captioned(label, slider), 0, Qt::AlignTop);
-            connect(slider, &SliderField::editingFinished, this, [this, member, scale](double value) {
-                detectionOptions.*member = qRound(value * scale);
+            connect(slider, &SliderField::editingFinished, this, [this, path, slider](double value) {
+                tree.write(path, {qRound(value)});
+                if (const auto *node = tree.find(path)) slider->setValue(node->get().front().number().value());
             });
             return slider;
         };
         minDetection = field("Min detection", "Confidence needed to acquire a new subject.", 100, 0,
-                             &DetectionOptions::confidence, 100);
+                             "/detection/confidence");
         minTracking = field("Min tracking", "Confidence needed to keep tracking between frames.", 100, 0,
-                            &DetectionOptions::tracking, 100);
+                            "/detection/tracking");
         maxHands = field("Max hands", "Maximum simultaneous hand detections.", 2, 1,
-                         &DetectionOptions::hands, 1);
+                         "/detection/hands");
         detection->addStretch(1);
         maxHands->setEnabled(handTracking->isChecked());
-        connect(handTracking, &QPushButton::toggled, maxHands, &QWidget::setEnabled);
+        connect(handTracking, &QPushButton::toggled, maxHands, [this](bool on) {
+            const auto *node = tree.find("/detection/hands");
+            maxHands->setEnabled(on && (!node || !node->locked));
+        });
         loadDetectionOptions(settings);
         connect(analysisSize, &QComboBox::currentIndexChanged, this, [this] {
             analysisEdge = analysisSize->currentData().toInt();
@@ -414,7 +410,7 @@ public:
         });
         connect(&mediapipe, &MediaPipeClient::resultReady, this, [this](const QJsonObject &result) {
             if (!active) return;
-            const bool current = submittedMask == trackingMask() && submittedOptions == detectionOptions.packet()
+            const bool current = submittedMask == trackingMask() && submittedOptions == detectionPacket(detectionOptions)
                 && submittedGeneration == sourceGeneration && submittedSelection == picture->roi && !picture->isDrawing();
             const QRectF region(double(submittedRoi.x()) / submittedSource.width(),
                                 double(submittedRoi.y()) / submittedSource.height(),
@@ -451,9 +447,7 @@ public:
                                .toAlignedRect().intersected(submittedSource.rect());
             // Crop at full resolution, then shrink to the analysis size (never enlarged), then convert only that copy.
             submitted = submittedRoi == submittedSource.rect() ? submittedSource : submittedSource.copy(submittedRoi);
-            if (analysisEdge > 0 && std::max(submitted.width(), submitted.height()) > analysisEdge)
-                submitted = submitted.scaled(analysisEdge, analysisEdge, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            submitted = submitted.convertToFormat(QImage::Format_RGBA8888);
+            submitted = analysisFrame(std::move(submitted), analysisEdge);
             if (analysedSize != submitted.size()) {
                 analysedSize = submitted.size();
                 updateSizeLabel();
@@ -463,11 +457,9 @@ public:
                 ++sourceGeneration;
             }
             submittedMask = trackingMask();
-            submittedOptions = detectionOptions.packet();
+            submittedOptions = detectionPacket(detectionOptions);
             submittedGeneration = sourceGeneration;
-            const QByteArray header = QByteArray::number(submitted.width()) + ' ' + QByteArray::number(submitted.height()) +
-                                      ' ' + QByteArray::number(submittedMask) + ' ' + submittedOptions +
-                                      ' ' + QByteArray::number(submittedGeneration);
+            const auto header = frameHeader(submitted, submittedMask, submittedOptions, submittedGeneration);
             active = true;
             mediapipe.send(header, submitted);
         });
@@ -553,6 +545,8 @@ public:
         stopSource();
         mediapipe.shutdown();
         service.reset();
+        tree.removeObserver(detectionObserver);
+        detectionBinding.reset();
         signalPanel->setSignalControlChanged({});
         signalPanel->setLandmarkSelected({});
         signalPanel->setLandmarkDrawingChanged({});
@@ -677,13 +671,18 @@ private:
         landmarkConfidence->setChecked(settings.value("overlay/handConfidence", true).toBool());
     }
 
-    // What the interface has is reachable like every other Pixel Stereo application: OSC and OSCQuery, each parameter
-    // going through its own widget, so that writing it from outside does what a click does
     void exposeControls(const QSettings &settings)
     {
-        pxs::bindNumber(tree, "/detection/confidence", minDetection, "Confidence needed to acquire a new subject");
-        pxs::bindNumber(tree, "/detection/tracking", minTracking, "Confidence needed to keep tracking between frames");
-        pxs::bindNumber(tree, "/detection/hands", maxHands, "Maximum simultaneous hand detections");
+        detectionBinding.emplace(mountDetection(tree, detectionOptions));
+        if (!*detectionBinding) qFatal("%s", detectionBinding->error().c_str());
+        detectionObserver = tree.addObserver([this](const pxs::core::tree::Node &node, const pxs::core::ValueList &values) {
+            if (values.empty() || !node.parent() || node.parent()->name() != "detection") return;
+            auto *slider = node.name() == "confidence" ? minDetection : node.name() == "tracking" ? minTracking :
+                           node.name() == "hands" ? maxHands : nullptr;
+            if (!slider) return;
+            slider->setEnabled(!node.locked && (slider != maxHands || handTracking->isChecked()));
+            slider->setValue(values.front().number().value_or(0));
+        });
         pxs::bindChoice(tree, "/analysis/size", analysisSize, "The size of the copy the detection runs on");
         pxs::bindToggle(tree, "/tracking/face", faceTracking, "Track faces");
         pxs::bindToggle(tree, "/tracking/hands", handTracking, "Track hands");
@@ -773,9 +772,14 @@ private:
         detectionOptions.confidence = std::clamp(settings.value("video/minDetection", 50).toInt(), 0, 100);
         detectionOptions.tracking = std::clamp(settings.value("video/minTracking", 50).toInt(), 0, 100);
         detectionOptions.hands = std::clamp(settings.value("video/maxHands", 2).toInt(), 1, 2);
-        minDetection->setValue(detectionOptions.confidence / 100.0);
-        minTracking->setValue(detectionOptions.tracking / 100.0);
+        minDetection->setValue(detectionOptions.confidence);
+        minTracking->setValue(detectionOptions.tracking);
         maxHands->setValue(detectionOptions.hands);
+        if (detectionBinding) {
+            tree.changed("/detection/confidence");
+            tree.changed("/detection/tracking");
+            tree.changed("/detection/hands");
+        }
         const QSignalBlocker blockAnalysis(analysisSize), blockCamera(cameraQuality);
         const int edge = analysisSize->findData(settings.value("video/analysisEdge", 640).toInt());
         analysisSize->setCurrentIndex(edge >= 0 ? edge : analysisSize->findData(640));
@@ -1178,6 +1182,8 @@ private:
     QStackedWidget *inputPages;
     SliderField *minDetection, *minTracking, *maxHands;
     DetectionOptions detectionOptions;
+    std::optional<pxs::core::tree::Binding> detectionBinding;
+    int detectionObserver = 0;
     QString configurationPath;
     QSplitter *split;
     VideoPreview *picture;

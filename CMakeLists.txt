@@ -4,14 +4,57 @@ project(MpOsc VERSION ${MPOSC_VERSION_NUMERIC} LANGUAGES CXX)
 configure_file(cmake/Version.h.in generated/MpOscVersion.h @ONLY)
 file(WRITE "${CMAKE_BINARY_DIR}/application.json"
      "{\"name\":\"${MPOSC_APP_NAME}\",\"version\":\"${MPOSC_VERSION}\"}\n")
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-# Qt's executable finalizer also needs to see pxs::oscclient's optional WebSockets target here.
-find_package(Qt6 REQUIRED COMPONENTS Widgets Network Multimedia OPTIONAL_COMPONENTS WebSockets)
-# Shared Pixel Stereo code (the OSC codec), pinned as a submodule
-set(PXS_BUILD_TESTS OFF)
-option(PXS_CORE_BUILD_RTMIDI "Build the bundled native MIDI backend" ON)
-add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
+option(MPOSC_BUILD_GUI "Build the desktop editor" ON)
+option(MPOSC_BUILD_HEADLESS "Build the camera, file and replay service" ON)
+option(MPOSC_TESTS "Build tests for the selected targets" ON)
+if(MPOSC_TESTS)
+    enable_testing()
+endif()
+if(MPOSC_BUILD_GUI)
+    find_package(Qt6 REQUIRED COMPONENTS Widgets Network Multimedia OPTIONAL_COMPONENTS WebSockets)
+    set(PXS_BUILD_TESTS OFF)
+    option(PXS_CORE_BUILD_RTMIDI "Build the bundled native MIDI backend" ON)
+    add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
+else()
+    add_subdirectory(third_party/pxs-qt/third_party/pxs-core pxs-core EXCLUDE_FROM_ALL)
+endif()
+
+add_library(mposc_detection INTERFACE)
+target_include_directories(mposc_detection INTERFACE src/engine)
+target_link_libraries(mposc_detection INTERFACE pxs-core::tree_model)
+if(MPOSC_TESTS)
+    add_executable(mposc_detection_test tests/detection_test.cpp)
+    target_link_libraries(mposc_detection_test PRIVATE mposc_detection pxs-core::tree_osc)
+    add_test(NAME detection COMMAND mposc_detection_test)
+endif()
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS scripts/mediapipe_worker.py)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/scripts/mediapipe_worker.py" WORKER)
+configure_file(src/engine/Worker.h.in generated/Worker.h @ONLY)
+
+if(MPOSC_BUILD_GUI OR MPOSC_BUILD_HEADLESS)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Multimedia)
+    add_library(mposc_engine STATIC
+        src/engine/MediaPipeClient.cpp src/engine/MediaPipeClient.h src/engine/MediaPipeRuntime.cpp
+        src/engine/Signals.cpp src/engine/VideoInput.cpp src/engine/VideoInput.h)
+    set_target_properties(mposc_engine PROPERTIES AUTOMOC ON)
+    target_include_directories(mposc_engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    target_link_libraries(mposc_engine PUBLIC mposc_detection Qt6::Core Qt6::Gui Qt6::Multimedia)
+endif()
+if(MPOSC_BUILD_HEADLESS)
+    add_executable(mposc-cli src/app/headless.cpp)
+    target_link_libraries(mposc-cli PRIVATE mposc_engine pxs-core::net)
+    if(MPOSC_TESTS)
+        add_test(NAME headless_namespace COMMAND mposc-cli --describe)
+        set_tests_properties(headless_namespace PROPERTIES PASS_REGULAR_EXPRESSION "/detection/confidence")
+    endif()
+endif()
+if(NOT MPOSC_BUILD_GUI)
+    return()
+endif()
+
 # Before pxs-texshare: its Syphon sources need these languages enabled from the top directory.
 if(APPLE)
     enable_language(C OBJC OBJCXX)
@@ -23,8 +66,7 @@ add_subdirectory(third_party/pxs-av EXCLUDE_FROM_ALL)
 add_subdirectory(third_party/pxs-texshare EXCLUDE_FROM_ALL)
 qt_add_executable(MpOsc WIN32 MACOSX_BUNDLE
     src/app/main.cpp src/app/Configuration.cpp src/app/SelfTest.cpp src/app/SelfTest.h
-    src/engine/OmtVideo.cpp src/engine/NdiVideo.cpp src/engine/Destinations.cpp src/engine/MediaPipeClient.cpp src/engine/MediaPipeClient.h
-    src/engine/MediaPipeRuntime.cpp src/engine/SignalFilters.cpp src/engine/SignalFilters.h src/engine/Signals.cpp src/engine/VideoInput.cpp src/engine/VideoInput.h
+    src/engine/OmtVideo.cpp src/engine/NdiVideo.cpp src/engine/Destinations.cpp src/engine/SignalFilters.cpp src/engine/SignalFilters.h
     src/ui/About.cpp src/ui/About.h src/ui/HoverHints.cpp src/ui/HoverHints.h src/ui/SignalMeter.h src/ui/SignalPanel.cpp src/ui/SignalPanel.h src/ui/SignalWidgets.h
     src/ui/Theme.cpp src/ui/TrackingOverlay.cpp
     src/ui/VideoPreview.h)
@@ -40,17 +82,14 @@ elseif(WIN32)
     target_include_directories(MpOsc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/assets")
 endif()
 set_target_properties(MpOsc PROPERTIES AUTOMOC ON)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS scripts/mediapipe_worker.py)
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/scripts/mediapipe_worker.py" WORKER)
-configure_file(src/engine/Worker.h.in generated/Worker.h @ONLY)
 target_include_directories(MpOsc PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(MpOsc PRIVATE Qt6::Widgets Qt6::Network Qt6::Multimedia pxs::osc pxs::theme pxs::widgets pxs::tree pxs::bind pxs::oscquery pxs::interaction pxs::filterview pxs::devicesview pxs::devicemanager pxs-av::ndi)
+target_link_libraries(MpOsc PRIVATE mposc_engine Qt6::Widgets Qt6::Network Qt6::Multimedia pxs::osc pxs::theme pxs::widgets pxs::tree pxs::bind pxs::oscquery pxs::interaction pxs::filterview pxs::devicesview pxs::devicemanager pxs-av::ndi)
 set_target_properties(MpOsc PROPERTIES OUTPUT_NAME "${MPOSC_APP_NAME}"
     MACOSX_BUNDLE_GUI_IDENTIFIER com.pixelstereo.mp-osc
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in")
 
 if(APPLE)
-    set_target_properties(MpOsc PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED ON)
+    set_target_properties(MpOsc PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
     target_sources(MpOsc PRIVATE src/engine/SyphonInput.mm src/engine/SyphonOutput.mm)
     set_source_files_properties(src/engine/SyphonInput.mm src/engine/SyphonOutput.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(MpOsc PRIVATE pxs-texshare::syphon "-framework Foundation" "-framework Metal")
@@ -61,7 +100,6 @@ elseif(WIN32)
 endif()
 
 # The signal panel and its filters, in a window of their own (no camera, no MediaPipe)
-option(MPOSC_TESTS "Build the interface tests" ON)
 if(MPOSC_TESTS)
     enable_testing()
     find_package(Qt6 REQUIRED COMPONENTS Test)

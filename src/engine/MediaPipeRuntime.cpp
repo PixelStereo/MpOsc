@@ -2,22 +2,25 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 
 QString runtimeFolder()
 {
     const QDir app(QCoreApplication::applicationDirPath());
 #ifdef Q_OS_MACOS
-    return app.absoluteFilePath("../Resources/mediapipe");
-#else
-    return app.absoluteFilePath("mediapipe");
+    if (app.dirName() == "MacOS") return app.absoluteFilePath("../Resources/mediapipe");
 #endif
+    return app.absoluteFilePath("mediapipe");
 }
 
 QString pythonExecutable(const QString &root)
 {
 #ifdef Q_OS_WIN
-    return QDir(root).filePath("python/python.exe");
+    const auto bundled = QDir(root).filePath("python/python.exe");
+    const auto local = QDir(root).filePath(".venv/Scripts/python.exe");
 #else
-    return QDir(root).filePath("python/bin/python3.11");
+    const auto bundled = QDir(root).filePath("python/bin/python3.11");
+    const auto local = QDir(root).filePath(".venv/bin/python");
 #endif
+    return QFileInfo(bundled).isExecutable() ? bundled : local;
 }

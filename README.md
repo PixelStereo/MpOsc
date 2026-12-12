@@ -46,7 +46,8 @@ MpOsc is an OSCQuery device like every other Pixel Stereo application: it announ
 
 | Address | What |
 |---|---|
-| `/detection/confidence`, `/detection/tracking`, `/detection/hands` | the detection thresholds |
+| `/detection/confidence`, `/detection/tracking` | integer percentages from 0 to 100, default 50 |
+| `/detection/hands` | maximum hands, 1 or 2 |
 | `/analysis/size` | the size of the copy the detection runs on |
 | `/tracking/face`, `/tracking/hands`, `/tracking/body` | what to track |
 | `/preview/mirror`, `/preview/landmarks` | the preview |
@@ -65,3 +66,32 @@ Initialize the SDKs with `git submodule update --init --recursive`, then run `./
 
 AGPL-3.0, see [LICENSE](LICENSE). A [Pixel Stereo](https://github.com/PixelStereo) project.
 
+
+## Running without a display
+
+Build from a checkout with recursive submodules and Qt 6 Core, Gui and Multimedia.
+The service uses QCoreApplication and does not link Qt Widgets.
+
+```sh
+cmake -S . -B build-cli -DMPOSC_BUILD_GUI=OFF
+cmake --build build-cli --target mposc-cli
+build-cli/mposc-cli --describe
+python3 scripts/setup_mediapipe.py --directory build-cli/mediapipe
+build-cli/mposc-cli --input camera:0 --target 127.0.0.1:9000
+build-cli/mposc-cli --input clip.mp4 --seconds 30
+```
+
+Place the mediapipe folder beside the executable for multi-configuration builds.
+Use `--replay results.jsonl` for one recorded worker result per line at 30 Hz
+without installing MediaPipe. The service publishes raw tracking signals and
+exposes detection and tracking controls. Desktop projects, filters and video
+outputs are outside this first version.
+
+By default, OSC (47821) and OSCQuery (47822) listen on localhost. Use
+`--osc-port 0 --http-port 0` for automatic ports or `--lan` on a trusted network.
+Controllers using normalized detection thresholds must now send OSC integers,
+e.g. 75 for 75%. Saved settings already use percentages.
+
+To test the shared detection model without Qt, configure with both
+`-DMPOSC_BUILD_GUI=OFF -DMPOSC_BUILD_HEADLESS=OFF`, build
+`mposc_detection_test` and run CTest.
