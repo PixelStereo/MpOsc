@@ -1,13 +1,13 @@
 #include "SharedInput.h"
 
-#include <pxs/av/syphon.h>
+#include <pxs/texshare/syphon.h>
 
 #import <Metal/Metal.h>
 
 namespace {
 class SyphonInput final : public SharedInput {
 public:
-    SyphonInput(id<MTLDevice> device, std::unique_ptr<pxs::av::syphon::Client> client)
+    SyphonInput(id<MTLDevice> device, std::unique_ptr<pxs::texshare::syphon::Client> client)
         : device(device), queue([device newCommandQueue]), client(std::move(client)) {}
 
     QImage frame() override
@@ -41,7 +41,7 @@ public:
 private:
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    std::unique_ptr<pxs::av::syphon::Client> client;
+    std::unique_ptr<pxs::texshare::syphon::Client> client;
     id<MTLBuffer> buffer = nil;
 };
 }
@@ -49,7 +49,7 @@ private:
 QList<SharedSender> sharedSenders()
 {
     QList<SharedSender> result;
-    for (const auto &server : pxs::av::syphon::servers()) {
+    for (const auto &server : pxs::texshare::syphon::servers()) {
         const auto name = QString::fromStdString(server.name);
         result.append({QString::fromStdString(server.id), name.isEmpty() ? QStringLiteral("Syphon") : name});
     }
@@ -61,7 +61,7 @@ std::unique_ptr<SharedInput> openSharedSender(const QString &sender)
     @autoreleasepool {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         if (!device) return {};
-        auto client = pxs::av::syphon::createClient((__bridge void *)device, sender.toStdString());
+        auto client = pxs::texshare::syphon::createClient((__bridge void *)device, sender.toStdString());
         if (!client) return {};
         return std::make_unique<SyphonInput>(device, std::move(client));
     }

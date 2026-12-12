@@ -6,3 +6,7 @@
 	path = third_party/pxs-av
 	url = https://github.com/PixelStereo/pxs-av.git
 	branch = main
+[submodule "third_party/pxs-texshare"]
+	path = third_party/pxs-texshare
+	url = https://github.com/PixelStereo/pxs-texshare.git
+	branch = main

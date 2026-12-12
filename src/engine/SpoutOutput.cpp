@@ -1,14 +1,14 @@
 #include "VideoOutput.h"
 #include "SpoutDevice.h"
 
-#include <pxs/av/spout.h>
+#include <pxs/texshare/spout.h>
 
 using Microsoft::WRL::ComPtr;
 
 namespace {
 class SpoutOutput final : public VideoOutput {
 public:
-    SpoutOutput(ComPtr<ID3D11Device> device, std::unique_ptr<pxs::av::spout::Sender> sender)
+    SpoutOutput(ComPtr<ID3D11Device> device, std::unique_ptr<pxs::texshare::spout::Sender> sender)
         : device(std::move(device)), sender(std::move(sender))
     {
         this->device->GetImmediateContext(context.GetAddressOf());
@@ -42,7 +42,7 @@ public:
 private:
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    std::unique_ptr<pxs::av::spout::Sender> sender;  // released before the device
+    std::unique_ptr<pxs::texshare::spout::Sender> sender;  // released before the device
     ComPtr<ID3D11Texture2D> texture;
     QSize size;
 };
@@ -52,7 +52,7 @@ std::unique_ptr<VideoOutput> openSpoutOutput(const QString &name)
 {
     auto device = createSpoutDevice();
     if (!device) return {};
-    auto sender = pxs::av::spout::createSender(device.Get(), name.toLocal8Bit().toStdString());
+    auto sender = pxs::texshare::spout::createSender(device.Get(), name.toLocal8Bit().toStdString());
     if (!sender) return {};
     return std::make_unique<SpoutOutput>(std::move(device), std::move(sender));
 }
