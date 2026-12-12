@@ -1,13 +1,13 @@
 #include "VideoOutput.h"
 
-#include <pxs/av/syphon.h>
+#include <pxs/texshare/syphon.h>
 
 #import <Metal/Metal.h>
 
 namespace {
 class SyphonOutput final : public VideoOutput {
 public:
-    SyphonOutput(id<MTLDevice> device, std::unique_ptr<pxs::av::syphon::Server> server)
+    SyphonOutput(id<MTLDevice> device, std::unique_ptr<pxs::texshare::syphon::Server> server)
         : device(device), queue([device newCommandQueue]), server(std::move(server)) {}
 
     QString senderId() const override { return QString::fromStdString(server->sourceId()); }
@@ -37,7 +37,7 @@ public:
 private:
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    std::unique_ptr<pxs::av::syphon::Server> server;
+    std::unique_ptr<pxs::texshare::syphon::Server> server;
     id<MTLTexture> texture = nil;
 };
 }
@@ -47,7 +47,7 @@ std::unique_ptr<VideoOutput> openSyphonOutput(const QString &name)
     @autoreleasepool {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         if (!device) return {};
-        auto server = pxs::av::syphon::createServer((__bridge void *)device, name.toStdString());
+        auto server = pxs::texshare::syphon::createServer((__bridge void *)device, name.toStdString());
         if (!server) return {};
         return std::make_unique<SyphonOutput>(device, std::move(server));
     }

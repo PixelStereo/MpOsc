@@ -71,7 +71,7 @@ jobs:
           python scripts/setup_omt.py "$app/Contents/Frameworks" --cache build/omt-cache
           mv "$app/Contents/Frameworks/OMT-LICENSE.txt" "$app/Contents/Frameworks/omt-version.txt" "$app/Contents/Resources/"
           cp LICENSE THIRD-PARTY.md "$app/Contents/Resources/"
-          cp third_party/pxs-av/third_party/syphon/License.txt "$app/Contents/Resources/Syphon-LICENSE.txt"
+          cp third_party/pxs-texshare/third_party/syphon/License.txt "$app/Contents/Resources/Syphon-LICENSE.txt"
           # The NDI runtime, under the NDI SDK License Agreement (accepted for MpOsc), with its licences and notice
           python third_party/pxs-av/scripts/fetch_ndi.py --accept-ndi-sdk-license build/ndi
           cp build/ndi/libndi.dylib "$app/Contents/Frameworks/"
@@ -109,7 +109,7 @@ jobs:
           python scripts/setup_omt.py dist/package --cache build/omt-cache
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item LICENSE, THIRD-PARTY.md dist/package/
-          Copy-Item third_party/pxs-av/third_party/spout2/LICENSE dist/package/Spout2-LICENSE.txt
+          Copy-Item third_party/pxs-texshare/third_party/spout2/LICENSE dist/package/Spout2-LICENSE.txt
           # The NDI runtime, under the NDI SDK License Agreement (accepted for MpOsc), with its licences and notice
           python third_party/pxs-av/scripts/fetch_ndi.py --accept-ndi-sdk-license build/ndi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

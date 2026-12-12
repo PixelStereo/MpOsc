@@ -12,7 +12,7 @@ Google model URLs and verifies each model against its SHA-256 before bundling it
 
 The macOS release includes [Syphon](https://github.com/Syphon/Syphon-Framework)
 and the Windows release includes [Spout2](https://github.com/leadedge/Spout2).
-Both are built from the submodules pinned by pxs-av and ship with their licenses.
+Both are built from the submodules pinned by [pxs-texshare](https://github.com/PixelStereo/pxs-texshare) and ship with their licenses.
 
 The macOS and Windows packages include libomt and libvmx from the
 [Open Media Transport SDK release](https://github.com/openmediatransport/libomtnet/releases/tag/v1.0.0.19)

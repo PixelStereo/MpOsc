@@ -12,17 +12,15 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Network Multimedia OPTIONAL_COMPONE
 set(PXS_BUILD_TESTS OFF)
 option(PXS_CORE_BUILD_RTMIDI "Build the bundled native MIDI backend" ON)
 add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
-# Before pxs-av: its Syphon sources need these languages enabled from the top directory.
+# Before pxs-texshare: its Syphon sources need these languages enabled from the top directory.
 if(APPLE)
     enable_language(C OBJC OBJCXX)
 endif()
-# NDI, Syphon and Spout are pxs-av's; MpOsc keeps its own OMT backend.
+# MpOsc uses pxs-av for NDI and keeps its own OMT backend.
 set(PXS_AV_NDI ON)
 set(PXS_AV_OMT OFF)
-set(PXS_AV_AUDIO OFF)
-set(PXS_AV_SYPHON ON) # macOS only
-set(PXS_AV_SPOUT ON)  # Windows only
 add_subdirectory(third_party/pxs-av EXCLUDE_FROM_ALL)
+add_subdirectory(third_party/pxs-texshare EXCLUDE_FROM_ALL)
 qt_add_executable(MpOsc WIN32 MACOSX_BUNDLE
     src/app/main.cpp src/app/Configuration.cpp src/app/SelfTest.cpp src/app/SelfTest.h
     src/engine/OmtVideo.cpp src/engine/NdiVideo.cpp src/engine/Destinations.cpp src/engine/MediaPipeClient.cpp src/engine/MediaPipeClient.h
@@ -55,11 +53,11 @@ if(APPLE)
     set_target_properties(MpOsc PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED ON)
     target_sources(MpOsc PRIVATE src/engine/SyphonInput.mm src/engine/SyphonOutput.mm)
     set_source_files_properties(src/engine/SyphonInput.mm src/engine/SyphonOutput.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(MpOsc PRIVATE pxs-av::syphon "-framework Foundation" "-framework Metal")
+    target_link_libraries(MpOsc PRIVATE pxs-texshare::syphon "-framework Foundation" "-framework Metal")
 elseif(WIN32)
     target_compile_definitions(MpOsc PRIVATE NOMINMAX)
     target_sources(MpOsc PRIVATE src/engine/SpoutInput.cpp src/engine/SpoutOutput.cpp src/engine/SpoutDevice.h)
-    target_link_libraries(MpOsc PRIVATE pxs-av::spout d3d11)
+    target_link_libraries(MpOsc PRIVATE pxs-texshare::spout d3d11)
 endif()
 
 # The signal panel and its filters, in a window of their own (no camera, no MediaPipe)

@@ -1,7 +1,7 @@
 #include "SharedInput.h"
 #include "SpoutDevice.h"
 
-#include <pxs/av/spout.h>
+#include <pxs/texshare/spout.h>
 
 using Microsoft::WRL::ComPtr;
 
@@ -32,7 +32,7 @@ QImage::Format imageFormat(DXGI_FORMAT format)
 
 class SpoutInput final : public SharedInput {
 public:
-    SpoutInput(ComPtr<ID3D11Device> device, std::unique_ptr<pxs::av::spout::Receiver> receiver)
+    SpoutInput(ComPtr<ID3D11Device> device, std::unique_ptr<pxs::texshare::spout::Receiver> receiver)
         : device(std::move(device)), receiver(std::move(receiver))
     {
         this->device->GetImmediateContext(context.GetAddressOf());
@@ -74,7 +74,7 @@ public:
 private:
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    std::unique_ptr<pxs::av::spout::Receiver> receiver;  // released before the device
+    std::unique_ptr<pxs::texshare::spout::Receiver> receiver;  // released before the device
     ComPtr<ID3D11Texture2D> staging;
     unsigned width = 0, height = 0;
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
@@ -85,7 +85,7 @@ QList<SharedSender> sharedSenders()
 {
     QList<SharedSender> result;
     // Spout names are bytes in the system's code page
-    for (const auto &sender : pxs::av::spout::senders()) {
+    for (const auto &sender : pxs::texshare::spout::senders()) {
         const auto name = QString::fromLocal8Bit(sender.name.data(), qsizetype(sender.name.size()));
         result.append({name, name});
     }
@@ -96,7 +96,7 @@ std::unique_ptr<SharedInput> openSharedSender(const QString &id)
 {
     auto device = createSpoutDevice();
     if (!device) return {};
-    auto receiver = pxs::av::spout::createReceiver(device.Get(), id.toLocal8Bit().toStdString());
+    auto receiver = pxs::texshare::spout::createReceiver(device.Get(), id.toLocal8Bit().toStdString());
     if (!receiver) return {};
     return std::make_unique<SpoutInput>(std::move(device), std::move(receiver));
 }
