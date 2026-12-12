@@ -14,6 +14,18 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
+  detection:
+    name: Detection model without Qt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: |
+          cmake -S . -B build -DMPOSC_BUILD_GUI=OFF -DMPOSC_BUILD_HEADLESS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_Qt6=ON
+          cmake --build build --target mposc_detection_test --parallel 2
+          ctest --test-dir build --output-on-failure
+
   desktop:
     name: ${{ matrix.platform }}
     strategy:
