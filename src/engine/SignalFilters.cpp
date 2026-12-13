@@ -59,22 +59,41 @@ QVariant signalValue(SignalType type, double value)
     return value;
 }
 
+struct SignalFilter::Prepared {
+    FilterChain filters;
+    std::vector<pxs::core::filter::StageView> views;
+
+    explicit Prepared(FilterChain chain) : filters(std::move(chain))
+    {
+        views.reserve(filters.size());
+        for (const auto &f : filters)
+            views.push_back({f.kind, f.enabled, f.a, f.b, f.c, f.d, f.op, &f.curve.keys});
+    }
+};
+
+void SignalFilter::setChain(FilterChain chain)
+{
+    prepared = chain.empty() ? nullptr : std::make_shared<const Prepared>(std::move(chain));
+}
+
+const FilterChain &SignalFilter::chain() const
+{
+    static const FilterChain empty;
+    return prepared ? prepared->filters : empty;
+}
+
 double SignalFilter::step(double raw, double dt)
 {
+    static const std::vector<pxs::core::filter::StageView> empty;
     runtime.input(raw);
-    views.resize(it.filters.size());
-    for (size_t i = 0; i < it.filters.size(); ++i) {
-        const InteractionStage &f = it.filters[i];
-        views[i] = {f.kind, f.enabled, f.a, f.b, f.c, f.d, f.op, &f.curve.keys};
-    }
-    return runtime.step(views, dt).value_or(raw);
+    return runtime.step(prepared ? prepared->views : empty, dt).value_or(raw);
 }
 
 const std::vector<double> &SignalFilter::afterEach() const
 {
     static const std::vector<double> none;
     const auto &stages = runtime.stageOutputs();
-    return trace && stages.size() == it.filters.size() ? stages : none; // a chain just changed: nothing until its next step
+    return trace && stages.size() == chain().size() ? stages : none; // a chain just changed: nothing until its next step
 }
 
 QString signalText(SignalType type, bool angle, double value)

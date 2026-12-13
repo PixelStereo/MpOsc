@@ -7,10 +7,12 @@
 #include "SignalPanel.h"
 #include <pxs/devicemanager/Manager.h>
 #include <pxs/core/tree/oscquery_server.h>
+#include <pxs/core/tree/oscquery.h>
 #include <pxs/devicemanager/Pages.h>
 #include "Theme.h"
 #include "VideoPreview.h"
 #include "Signals.h"
+#include "TrackingPublisher.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -597,6 +599,42 @@ private slots:
         QTRY_VERIFY(receiver.hasPendingDatagrams());
         QCOMPARE(receiver.receiveDatagram().data(), osc::encode({"/face/present", "F", {}}));
         QVERIFY(!receiver.hasPendingDatagrams());
+    }
+
+    void trackingPublisherMatchesReplay()
+    {
+        TrackingPublisher desktop, replay;
+        const auto result = frame(0.625);
+        const auto samples = signalsFor(result);
+        for (auto it = samples.cbegin(); it != samples.cend(); ++it) {
+            QVERIFY(desktop.declare(it.key()));
+            QVERIFY(!desktop.declare(it.key()));
+            desktop.publish(it.key(), it.value());
+        }
+        replay.publishFrame(result);
+        using pxs::core::tree::describeJson;
+        QVERIFY(describeJson(desktop.tree) == describeJson(replay.tree));
+        int notifications = 0;
+        desktop.tree.addObserver([&](const auto &, const auto &) { ++notifications; });
+        desktop.publish("/face/present", 1);
+        QCOMPARE(notifications, 0);
+        desktop.publish("/face/present", 0);
+        QCOMPARE(notifications, 1);
+        QVERIFY(!desktop.tree.find("/face/present")->get().front().truthy());
+        QVERIFY(desktop.tree.find("/face/jawOpen")->type == "f");
+        QVERIFY(desktop.declare("/hands/count"));
+        QVERIFY(desktop.tree.find("/hands/count")->type == "i");
+    }
+
+    void copiedFilterOwnsItsCurveAfterReconfiguration()
+    {
+        SignalFilter original;
+        original.setChain({InteractionStage::made(InteractionFilter::Curve)});
+        const double expected = original.step(0.375, .033);
+        auto copy = original;
+        original.setChain({});
+        auto moved = std::move(copy);
+        QCOMPARE(moved.step(0.375, .033), expected);
     }
 
     void theTraceEndsWhereTheChainEnds()

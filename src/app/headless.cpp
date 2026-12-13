@@ -1,7 +1,7 @@
 #include "AnalysisFrame.h"
 #include "MediaPipeClient.h"
 #include "MediaPipeRuntime.h"
-#include "Signals.h"
+#include "TrackingPublisher.h"
 #include "VideoInput.h"
 #include <pxs/core/net/server.h>
 #include <pxs/core/tree/oscquery.h>
@@ -20,32 +20,6 @@ namespace {
 using namespace pxs::core;
 volatile std::sig_atomic_t stopping = 0;
 void interrupt(int) { stopping = 1; }
-
-void publish(tree::Tree &tree, QMap<QString, bool> &states, const QJsonObject &result)
-{
-    const auto values = signalsFor(result);
-    auto update = tree.beginUpdate();
-    for (auto it = values.begin(); it != values.end(); ++it) {
-        const auto address = it.key();
-        const auto path = address.toStdString();
-        const auto type = signalType(address);
-        if (type == SignalType::Bool) {
-            if (!tree.find(path)) {
-                auto &node = tree.add(path);
-                node.type = "T";
-                node.access = 1;
-                node.get = [&states, address] { return ValueList{states.value(address)}; };
-            }
-            const bool on = it.value() != 0;
-            if (states.contains(address) && states.value(address) == on) continue;
-            states[address] = on;
-            tree.changed(path);
-        } else {
-            if (!tree.find(path)) tree.addSignal(path, signalTypeTag(type).toStdString());
-            tree.fire(path, {type == SignalType::Int ? Value(int(it.value())) : Value(float(it.value()))});
-        }
-    }
-}
 
 int fail(const QString &reason)
 {
@@ -72,8 +46,8 @@ int main(int argc, char **argv)
     cli.process(app);
     if (!cli.positionalArguments().isEmpty()) return fail("Unexpected argument");
     DetectionOptions detection;
-    QMap<QString, bool> states;
-    tree::Tree tree;
+    TrackingPublisher publisher;
+    auto &tree = publisher.tree;
     auto binding = mountDetection(tree, detection);
     if (!binding) return fail(QString::fromStdString(binding.error()));
     struct Tracking {
@@ -136,7 +110,7 @@ int main(int argc, char **argv)
             if (input.atEnd()) return app.quit();
             const auto result = QJsonDocument::fromJson(input.readLine(16 * 1024 * 1024));
             if (!result.isObject()) return app.exit(fail("Invalid result record"));
-            publish(tree, states, result.object());
+            publisher.publishFrame(result.object());
         });
         timer.start(33);
         return app.exec();
@@ -152,7 +126,7 @@ int main(int argc, char **argv)
     });
     QObject::connect(&worker, &MediaPipeClient::trackingLost, &app, [&] { app.exit(1); });
     QObject::connect(&worker, &MediaPipeClient::resultReady, &app, [&](const QJsonObject &result) {
-        if (mask == tracking.mask() && submitted == detectionPacket(detection)) publish(tree, states, result);
+        if (mask == tracking.mask() && submitted == detectionPacket(detection)) publisher.publishFrame(result);
     });
     QObject::connect(&video, &VideoInput::errorOccurred, &app, [&](const QString &error) { app.exit(fail(error)); });
     QObject::connect(&video, &VideoInput::frameReady, &app, [&](const QImage &frame) {
