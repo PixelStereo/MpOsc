@@ -8,7 +8,7 @@
 #include "SelfTest.h"
 #include "HoverHints.h"
 #include "SignalPanel.h"
-#include "Signals.h"
+#include "TrackingPublisher.h"
 #include "About.h"
 #include "Theme.h"
 #include "VideoInput.h"
@@ -468,30 +468,10 @@ public:
         // saved in the settings are made
         signalPanel->setSignalControlChanged([this](const QString &address) { tree.changed(pxs::convert::toUtf8(address)); });
         signalPanel->setSignalKnown([this](const QString &address) {
-            const std::string path = pxs::convert::toUtf8(address);
-            if (tree.find(path)) return;
-            const auto type = signalType(address);
-            if (type == SignalType::Bool) {
-                auto &node = tree.add(path);
-                node.type = "T";
-                node.access = 1;
-                node.description = "Current tracking state";
-                node.get = [this, address] { return pxs::core::ValueList{pxs::core::Value(trackingSwitches.value(address))}; };
-            } else {
-                tree.addSignal(path, pxs::convert::toUtf8(signalTypeTag(type)), "A tracking signal MpOsc sends to its destinations");
-            }
-            signalPanel->addOscSignalControls(tree, address);
+            if (publisher.declare(address)) signalPanel->addOscSignalControls(tree, address);
         });
         signalPanel->setSignalFired([this](const QString &address, const QVariant &value) {
-            const auto path = pxs::convert::toUtf8(address);
-            if (signalType(address) == SignalType::Bool) {
-                const bool on = value.toBool();
-                if (trackingSwitches.contains(address) && trackingSwitches.value(address) == on) return;
-                trackingSwitches.insert(address, on);
-                tree.changed(path);
-            } else {
-                tree.fire(path, {pxs::convert::toValue(value)});
-            }
+            publisher.publish(address, value.toDouble());
         });
         signalPanel->setLandmarkSelected([this](std::optional<LandmarkRef> landmark) { picture->highlightLandmark(landmark); });
         signalPanel->setLandmarkDrawingChanged([this](const QSet<QString> &hidden) {
@@ -547,6 +527,8 @@ public:
         service.reset();
         tree.removeObserver(detectionObserver);
         detectionBinding.reset();
+        signalPanel->setSignalKnown({});
+        signalPanel->setSignalFired({});
         signalPanel->setSignalControlChanged({});
         signalPanel->setLandmarkSelected({});
         signalPanel->setLandmarkDrawingChanged({});
@@ -1175,8 +1157,8 @@ private:
     int analysisEdge = 640;
     SignalPanel *signalPanel;
     QPushButton *previewMirror, *previewLandmarks, *stopButton, *startCameraButton;
-    QMap<QString, bool> trackingSwitches;
-    pxs::core::tree::Tree tree;
+    TrackingPublisher publisher;
+    pxs::core::tree::Tree &tree = publisher.tree;
     std::unique_ptr<pxs::OscService> service;
     QButtonGroup *inputModes;
     QStackedWidget *inputPages;

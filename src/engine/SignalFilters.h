@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariant>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -39,8 +40,8 @@ int signalLevel(SignalType type, bool angle, int minimum, int maximum, double va
 // One signal's chain, running on pxs-core's filters (pxs::core::filter::Chain): its value goes in, the filtered value comes out
 class SignalFilter {
 public:
-    void setChain(FilterChain chain) { it.filters = std::move(chain); }
-    const FilterChain &chain() const { return it.filters; }
+    void setChain(FilterChain chain);
+    const FilterChain &chain() const;
     // A new value of the signal, `dt` seconds after the last; the value after the chain
     double step(double raw, double dt);
     void reset() { runtime = pxs::core::filter::Chain(); }
@@ -50,8 +51,9 @@ public:
     const std::vector<double> &afterEach() const;
 
 private:
-    Interaction it;
+    // Copies of a row share immutable curves and their views, never runtime state.
+    struct Prepared;
+    std::shared_ptr<const Prepared> prepared;
     pxs::core::filter::Chain runtime;
-    std::vector<pxs::core::filter::StageView> views; // the stages of `it`, handed over each step
     bool trace = false;
 };
