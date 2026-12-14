@@ -1,5 +1,6 @@
+#include <pxs/core/osc/codec.h>
+#include <pxs/core/oscquery/description.h>
 #include "DetectionOptions.h"
-#include <pxs/core/tree/oscquery.h>
 #include <cstdio>
 
 int main()
@@ -9,7 +10,7 @@ int main()
     tree::Tree desktop, service;
     auto a = mountDetection(desktop, first);
     auto b = mountDetection(service, second);
-    if (!a || !b || tree::describeJson(desktop) != tree::describeJson(service)) return 1;
+    if (!a || !b || oscquery::describeJson(desktop) != oscquery::describeJson(service)) return 1;
     for (const auto path : {"/detection/confidence", "/detection/tracking"}) {
         const auto *node = desktop.find(path);
         if (!node || node->type != "f" || node->get().front().number() != 0.5f) return 9;
@@ -22,7 +23,7 @@ int main()
     if (desktop.write("/detection/confidence", {0.8375f}) != tree::WriteResult::Unchanged || seen != 1) return 3;
     if (service.apply(osc::Message{"/detection/confidence", "f", {0.8375f}}) != 1) return 4;
     if (first.confidence != 0.8375f || second.confidence != first.confidence) return 5;
-    if (tree::describeJson(desktop) != tree::describeJson(service)) return 6;
+    if (oscquery::describeJson(desktop) != oscquery::describeJson(service)) return 6;
     if (!desktop.reset("/detection/confidence") || first.confidence != 0.5f || seen != 2) return 11;
     if (desktop.write("/detection/hands", {0}) != tree::WriteResult::Changed || first.hands != 1) return 7;
     desktop.setLocked("/detection/tracking", true);

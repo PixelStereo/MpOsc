@@ -1,5 +1,4 @@
 #include "AnalysisFrame.h"
-#include "OscCodec.h"
 #include "SliderField.h"
 #include "Destinations.h"
 #include "Configuration.h"
@@ -14,9 +13,10 @@
 #include "VideoInput.h"
 #include "VideoOutput.h"
 #include <pxs/Bind.h>
-#include <pxs/OscService.h>
+#include <pxs/LoopPump.h>
+#include <pxs/core/net/server.h>
 #include <pxs/Convert.h>
-#include <pxs/core/tree/tree.h>
+#include <pxs/core/tree/model.h>
 #include "VideoPreview.h"
 #include "Worker.h"
 #include "MpOscVersion.h"
@@ -48,6 +48,8 @@
 #include <algorithm>
 #include <vector>
 #include <cmath>
+
+using pxs::SliderField;
 
 namespace {
 
@@ -336,7 +338,7 @@ public:
         picture->setMinimumWidth(250);
         picture->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
         split->addWidget(previewPanel);
-        signalPanel = new SignalPanel(nullptr, QStringLiteral(MPOSC_APP_NAME));
+        signalPanel = new SignalPanel(netLoop, nullptr, QStringLiteral(MPOSC_APP_NAME));
         split->addWidget(signalPanel);
         if (!split->restoreState(settings.value("window/split").toByteArray()))
             split->setSizes({375, 735});
@@ -673,11 +675,11 @@ private:
         pxs::bindToggle(tree, "/preview/landmarks", previewLandmarks, "Show landmarks and skeletons on the preview");
         pxs::bindAction(tree, "/video/stop", stopButton, "Stop the video source");
         pxs::bindAction(tree, "/video/camera/start", startCameraButton, "Start the selected camera");
-        service = std::make_unique<pxs::OscService>(&tree, QStringLiteral(MPOSC_APP_NAME));
-        if (!service->start(quint16(settings.value("control/oscPort", 47821).toUInt()),
-                            quint16(settings.value("control/oscQueryPort", 47822).toUInt())) &&
-            !service->start(0, 0))
-            service.reset();
+        service = std::make_unique<pxs::core::net::OscService>(netLoop, tree, MPOSC_APP_NAME);
+        pxs::core::net::ServiceOptions options;
+        options.oscPort = quint16(settings.value("control/oscPort", 47821).toUInt());
+        options.httpPort = quint16(settings.value("control/oscQueryPort", 47822).toUInt());
+        if (!service->start(options)) service.reset(); // a taken port falls back to a free one inside start()
     }
 
     void selectInputMode(const QString &key, bool discover = true)
@@ -1159,7 +1161,9 @@ private:
     QPushButton *previewMirror, *previewLandmarks, *stopButton, *startCameraButton;
     TrackingPublisher publisher;
     pxs::core::tree::Tree &tree = publisher.tree;
-    std::unique_ptr<pxs::OscService> service;
+    pxs::core::net::Loop netLoop;
+    pxs::LoopPump netPump{netLoop}; // Qt sleeps on what the loop waits on: the OSC and HTTP sockets
+    std::unique_ptr<pxs::core::net::OscService> service;
     QButtonGroup *inputModes;
     QStackedWidget *inputPages;
     SliderField *minDetection, *minTracking, *maxHands;

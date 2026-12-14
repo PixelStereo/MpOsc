@@ -2,7 +2,7 @@
 
 #include "Destinations.h"
 #include "MediaPipeRuntime.h"
-#include "OscCodec.h"
+#include <pxs/core/osc/codec.h>
 #include "SignalFilters.h"
 #include "Signals.h"
 #include "Worker.h"
@@ -57,7 +57,8 @@ int runSelfTest()
     if (!first.bind(QHostAddress::LocalHost, 0) || !second.bind(QHostAddress::LocalHost, 0)) return 6;
     const auto addresses = QString("127.0.0.1:%1 127.0.0.1:%2").arg(first.localPort()).arg(second.localPort());
     if (!parseDestinations(addresses, destinations) || destinations.size() != 2) return 7;
-    const auto datagram = osc::encode({"/test", "f", {0.5}});
+    const auto bytes = pxs::core::osc::encode({"/test", "f", {0.5f}});
+    const QByteArray datagram(reinterpret_cast<const char *>(bytes.data()), qsizetype(bytes.size()));
     for (const auto &destination : destinations)
         if (sender.writeDatagram(datagram, destination.ip, destination.port) != datagram.size()) return 8;
     for (auto *receiver : {&first, &second}) {
@@ -104,10 +105,11 @@ int runSelfTest()
         || signalType("/face/jawOpen") != SignalType::Float || signalTypeTag(SignalType::Bool) != "T")
         return 13;
     {
-        std::vector<osc::Message> on;
-        if (!osc::decode(osc::encode({"/hands/left/gesture/victory", "T", {}}), on) || on.size() != 1 || on[0].types != "T"
-            || !on[0].args.value(0).toBool())
-            return 14;
+        std::vector<pxs::core::osc::Message> on;
+        const auto flag = pxs::core::osc::encode({"/hands/left/gesture/victory", "T", {true}});
+        if (!pxs::core::osc::decode(flag, on) || on.size() != 1 || on[0].types != "T" || on[0].args.empty()) return 14;
+        const bool *state = std::get_if<bool>(&on[0].args[0]);
+        if (!state || !*state) return 14;
     }
     qInfo("Packaged inference, head rotation, inversion and two OSC destinations passed");
     return 0;

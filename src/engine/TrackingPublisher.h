@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Signals.h"
-#include <pxs/core/tree/tree.h>
+#include <pxs/core/tree/model.h>
 
 // Both surfaces publish tracking samples through the same tree. The desktop
 // registers signals before the first frame so it can also mount row controls.

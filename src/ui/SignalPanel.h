@@ -13,6 +13,8 @@
 #include <QString>
 #include <QTreeWidget>
 #include <QVariant>
+#include <pxs/core/net/loop.h>
+
 #include <QWidget>
 #include <functional>
 #include <memory>
@@ -40,7 +42,8 @@ struct Context;
 // the OSC output of what the chains give.
 class SignalPanel : public QWidget {
 public:
-    explicit SignalPanel(QWidget *parent = nullptr, const QString &deviceName = QStringLiteral("MpOsc"));
+    // `loop` outlives the panel: the network of its devices runs on it
+    explicit SignalPanel(pxs::core::net::Loop &loop, QWidget *parent = nullptr, const QString &deviceName = QStringLiteral("MpOsc"));
     ~SignalPanel() override;
 
     QString filter() const;
