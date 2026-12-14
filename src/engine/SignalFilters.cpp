@@ -29,7 +29,7 @@ FilterChain invertChain(const QString &address)
 {
     auto stage = [](MathOp op, double value) {
         auto s = InteractionStage::made(InteractionFilter::Math);
-        s.name = QStringLiteral("Invert");
+        s.name = "Invert";
         s.op = op;
         s.a = value;
         return s;
@@ -43,13 +43,13 @@ FilterChain invertChain(const QString &address)
 QString chainToText(const FilterChain &chain)
 {
     if (chain.empty()) return {};
-    return QString::fromUtf8(QJsonDocument(QJsonObject{{"filters", Interaction::filtersToJson(chain)}}).toJson(QJsonDocument::Compact));
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{"filters", pxs::interaction::interactionFiltersToJson(chain)}}).toJson(QJsonDocument::Compact));
 }
 
 FilterChain chainFromText(const QString &text)
 {
     if (text.isEmpty()) return {};
-    return Interaction::filtersFromJson(QJsonDocument::fromJson(text.toUtf8()).object());
+    return pxs::interaction::interactionFiltersFromJson(QJsonDocument::fromJson(text.toUtf8()).object());
 }
 
 QVariant signalValue(SignalType type, double value)
@@ -67,7 +67,7 @@ struct SignalFilter::Prepared {
     {
         views.reserve(filters.size());
         for (const auto &f : filters)
-            views.push_back({f.kind, f.enabled, f.a, f.b, f.c, f.d, f.op, &f.curve.keys});
+            views.push_back({f.kind, f.enabled, f.a, f.b, f.c, f.d, f.op, &f.curve});
     }
 };
 

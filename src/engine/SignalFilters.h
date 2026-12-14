@@ -11,6 +11,10 @@
 #include <optional>
 #include <vector>
 
+using pxs::interaction::InteractionFilter;                // the filters of pxs-core, as this application names them
+using pxs::interaction::MathOp;
+using InteractionStage = pxs::core::interaction::Stage; // one filter of a chain
+
 // A signal's chain of filters: the interaction filters of pxs (Attack Release, Average, Hold, Math…), one after the other,
 // whatever the type of the signal is. A switch goes in as 0 or 1 and comes out on from 0.5, a count comes out rounded.
 using FilterChain = pxs::filterview::FilterChain;

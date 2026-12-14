@@ -4,7 +4,7 @@
 #include "TrackingPublisher.h"
 #include "VideoInput.h"
 #include <pxs/core/net/server.h>
-#include <pxs/core/tree/oscquery.h>
+#include <pxs/core/oscquery/description.h>
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -69,7 +69,7 @@ int main(int argc, char **argv)
     toggle("hands", tracking.hands);
     toggle("body", tracking.body);
     if (cli.isSet("describe")) {
-        std::puts(tree::describeJson(tree).c_str());
+        std::puts(oscquery::describeJson(tree).c_str());
         return 0;
     }
     if (cli.isSet("input") == cli.isSet("replay")) return fail("Choose --input or --replay");

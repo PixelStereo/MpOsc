@@ -2,12 +2,15 @@
 #include <pxs/FilterEditor.h>
 #include "Configuration.h"
 #include "HoverHints.h"
-#include "OscCodec.h"
+#include <pxs/LoopPump.h>
+#include <pxs/core/net/loop.h>
+#include <pxs/core/interaction/describe.h>
+#include <pxs/core/oscquery/description.h>
+#include <pxs/core/oscquery/answer.h>
+#include <pxs/core/osc/codec.h>
 #include "SignalFilters.h"
 #include "SignalPanel.h"
 #include <pxs/devicemanager/Manager.h>
-#include <pxs/core/tree/oscquery_server.h>
-#include <pxs/core/tree/oscquery.h>
 #include <pxs/devicemanager/Pages.h>
 #include "Theme.h"
 #include "VideoPreview.h"
@@ -36,6 +39,13 @@
 #include <QtTest>
 
 namespace {
+// The datagram of one OSC message, as the Qt socket delivers it
+QByteArray encodeDatagram(const pxs::core::osc::Message &message)
+{
+    const auto bytes = pxs::core::osc::encode(message);
+    return QByteArray(reinterpret_cast<const char *>(bytes.data()), qsizetype(bytes.size()));
+}
+
 // A frame of the worker, with a jaw that opens to `jaw`
 QJsonObject frame(double jaw)
 {
@@ -45,14 +55,17 @@ QJsonObject frame(double jaw)
 FilterChain slowChain()
 {
     auto smooth = InteractionStage::made(InteractionFilter::AttackRelease);
-    smooth.setting(0) = 0.5; // attack, seconds
-    smooth.setting(1) = 0.5; // release
+    smooth.value(0) = 0.5; // attack, seconds
+    smooth.value(1) = 0.5; // release
     auto hold = InteractionStage::made(InteractionFilter::Average);
     return {smooth, hold};
 }
 }
 
 class UiTest : public QObject {
+    pxs::core::net::Loop loop;       // the network of every panel and device registry of a test
+    pxs::LoopPump pump{loop};
+
     Q_OBJECT
 private slots:
     void initTestCase()
@@ -67,7 +80,7 @@ private slots:
 
     void aSignalShowsItsPinBeforeItHasBeenPinned()
     {
-        SignalPanel panel;
+        SignalPanel panel(loop);
         panel.update(frame(0.5));
 
         auto *pin = panel.findChild<QToolButton *>("signalPin");
@@ -93,7 +106,7 @@ private slots:
 
     void signalBranchesFoldIndependently()
     {
-        SignalPanel panel;
+        SignalPanel panel(loop);
         const QJsonObject hand{{"right", false}, {"gesture", "Victory"}};
         panel.update(QJsonObject{{"hands", QJsonArray{hand}}});
         QTreeWidgetItem *left = nullptr;
@@ -119,7 +132,7 @@ private slots:
 
     void filtersShowAnEmptyStateUntilASignalIsSelected()
     {
-        SignalPanel panel;
+        SignalPanel panel(loop);
         panel.show();
         const auto *empty = panel.findChild<QLabel *>("emptySignalFilters");
         const auto *editor = panel.findChild<pxs::filterview::FilterEditor *>();
@@ -139,7 +152,7 @@ private slots:
 
     void theDeviceManagerShowsOnlyOsc()
     {
-        SignalPanel panel;
+        SignalPanel panel(loop);
         panel.showDevices();
         auto *manager = panel.findChild<pxs::devicemanager::Manager *>();
         QVERIFY(manager);
@@ -168,7 +181,7 @@ private slots:
         source.fill(Qt::black);
         preview.showFrame(source, pose, QRectF(0.1, 0.2, 0.4, 0.4));
 
-        SignalPanel panel;
+        SignalPanel panel(loop);
         panel.setLandmarkSelected([&](std::optional<LandmarkRef> landmark) { preview.highlightLandmark(landmark); });
         panel.resize(700, 500);
         panel.show();
@@ -332,7 +345,7 @@ private slots:
 
     void drawIsSharedByTheAxesOfOneBodyLandmark()
     {
-        SignalPanel panel;
+        SignalPanel panel(loop);
         QSet<QString> hidden;
         panel.setLandmarkDrawingChanged([&](const QSet<QString> &points) { hidden = points; });
         QJsonArray points;
@@ -352,7 +365,7 @@ private slots:
         QVERIFY(!y->isChecked());
         QVERIFY(hidden.contains("/body/left/wrist"));
 
-        SignalPanel restored;
+        SignalPanel restored(loop);
         restored.setLandmarkDrawingChanged([&](const QSet<QString> &points) { hidden = points; });
         QVERIFY(hidden.contains("/body/left/wrist"));
 
@@ -364,7 +377,7 @@ private slots:
 
     void bulkDrawAppliesBeforeLandmarksAreDetected()
     {
-        SignalPanel panel;
+        SignalPanel panel(loop);
         auto *hide = panel.findChild<QPushButton *>("hideAllLandmarks");
         auto *show = panel.findChild<QPushButton *>("showAllLandmarks");
         QVERIFY(hide && show);
@@ -403,7 +416,7 @@ private slots:
         const QJsonObject tracked{{"face", QJsonArray{QJsonObject{{"points", facePoints}}}},
                                   {"hands", QJsonArray{hand(0.25, false), hand(0.75, true)}}};
         QSet<QString> hidden;
-        SignalPanel panel;
+        SignalPanel panel(loop);
         panel.setLandmarkDrawingChanged([&](const QSet<QString> &points) { hidden = points; });
         panel.update(tracked);
         QMap<QString, QCheckBox *> boxes;
@@ -439,7 +452,7 @@ private slots:
         using pxs::core::Value;
         using namespace pxs::core::tree;
         Tree tree;
-        SignalPanel panel;
+        SignalPanel panel(loop);
         panel.setSignalControlChanged([&](const QString &address) { tree.changed(address.toStdString()); });
         panel.setSignalKnown([&](const QString &address) {
             tree.addSignal(address.toStdString(), "f");
@@ -449,7 +462,7 @@ private slots:
         panel.update(QJsonObject{{"face", QJsonArray{QJsonObject{{"points", points}}}}});
 
         const auto describe = [&](const char *path) {
-            return QJsonDocument::fromJson(QByteArray::fromStdString(answerRequest(tree, {}, "GET", path).body)).object();
+            return QJsonDocument::fromJson(QByteArray::fromStdString(pxs::core::oscquery::answerRequest(tree, {}, "GET", path).body)).object();
         };
         constexpr auto send = "/face/position/x/send";
         constexpr auto pin = "/face/position/x/pin";
@@ -542,7 +555,7 @@ private slots:
         points.append(QJsonArray{0.25, 0.50, -0.25});
         const QJsonObject pose{{"pose", QJsonArray{QJsonObject{{"points", points}}}}};
         {
-            SignalPanel panel;
+            SignalPanel panel(loop);
             panel.update(pose);
             panel.setChainOf(address, invertChain(address));
         }
@@ -557,7 +570,7 @@ private slots:
         preset.sync();
         QSettings().remove("signals");
 
-        SignalPanel restored;
+        SignalPanel restored(loop);
         restored.restoreRows(preset);
         QCOMPARE(chainToText(restored.chainOf(address)), filters.toString());
         QVERIFY(restored.chainOf("/body/landmark/15/x").empty());
@@ -574,7 +587,7 @@ private slots:
         QUdpSocket receiver;
         QVERIFY(receiver.bind(QHostAddress::LocalHost, 0));
         QSettings settings;
-        pxs::devices::Devices devices;
+        pxs::devices::Devices devices(loop);
         pxs::devices::Endpoint endpoint;
         endpoint.host = "127.0.0.1";
         endpoint.port = receiver.localPort();
@@ -585,7 +598,7 @@ private slots:
         QVERIFY(id);
         settings.setValue("devices/registry", QJsonDocument(devices.toJson()).toJson(QJsonDocument::Compact));
         settings.setValue("signals/face/present/send", true);
-        SignalPanel panel;
+        SignalPanel panel(loop);
         QList<bool> state;
         panel.setSignalFired([&](const QString &address, const QVariant &value) {
             if (address == "/face/present") state.append(value.toBool());
@@ -595,9 +608,9 @@ private slots:
         panel.clearTracking();
         QCOMPARE(state, (QList<bool>{true, false}));
         QTRY_VERIFY(receiver.hasPendingDatagrams());
-        QCOMPARE(receiver.receiveDatagram().data(), osc::encode({"/face/present", "T", {}}));
+        QCOMPARE(receiver.receiveDatagram().data(), encodeDatagram({"/face/present", "T", {}}));
         QTRY_VERIFY(receiver.hasPendingDatagrams());
-        QCOMPARE(receiver.receiveDatagram().data(), osc::encode({"/face/present", "F", {}}));
+        QCOMPARE(receiver.receiveDatagram().data(), encodeDatagram({"/face/present", "F", {}}));
         QVERIFY(!receiver.hasPendingDatagrams());
     }
 
@@ -612,7 +625,7 @@ private slots:
             desktop.publish(it.key(), it.value());
         }
         replay.publishFrame(result);
-        using pxs::core::tree::describeJson;
+        using pxs::core::oscquery::describeJson;
         QVERIFY(describeJson(desktop.tree) == describeJson(replay.tree));
         int notifications = 0;
         desktop.tree.addObserver([&](const auto &, const auto &) { ++notifications; });
@@ -655,7 +668,7 @@ private slots:
         const auto offered = filtersOffered("/face/jawOpen");
         QVERIFY(std::find(offered.begin(), offered.end(), InteractionFilter::Curve) != offered.end());
         QVERIFY(std::find(offered.begin(), offered.end(), InteractionFilter::Envelope) != offered.end());
-        SignalPanel panel;
+        SignalPanel panel(loop);
         panel.resize(900, 700);
         panel.show();
         panel.update(frame(0.0)); // the signal is there
@@ -673,7 +686,7 @@ private slots:
 
     void filtersAreReorderedByDragging()
     {
-        SignalPanel panel;
+        SignalPanel panel(loop);
         panel.resize(900, 700);
         panel.show();
         panel.update(frame(0.0));
@@ -687,7 +700,7 @@ private slots:
         QTest::qWait(50);
         const auto order = [&] {
             QStringList names;
-            for (const auto &stage : panel.chainOf("/face/jawOpen")) names << stage.displayName();
+            for (const auto &stage : panel.chainOf("/face/jawOpen")) names << QString::fromStdString(pxs::core::interaction::stageName(stage));
             return names;
         };
         const QStringList before = order();
@@ -716,7 +729,7 @@ private slots:
 
     void aBarOverTheFirstFilterAndOneUnderEach()
     {
-        SignalPanel panel;
+        SignalPanel panel(loop);
         panel.resize(900, 600);
         panel.show();
         panel.update(frame(0.0));
@@ -747,7 +760,7 @@ private slots:
 
     void theTableKeepsTheSignalAndShowsTheFilteredOne()
     {
-        SignalPanel panel;
+        SignalPanel panel(loop);
         panel.resize(900, 600);
         panel.show();
         panel.update(frame(0.0));
@@ -782,7 +795,7 @@ private slots:
         QVERIFY(second.bind(QHostAddress::LocalHost, 0));
         QVERIFY(inputOnly.bind(QHostAddress::LocalHost, 0));
 
-        pxs::devices::Devices devices;
+        pxs::devices::Devices devices(loop);
         const auto addDevice = [&devices](const QUdpSocket &socket, pxs::devices::Direction direction) {
             pxs::devices::Endpoint endpoint;
             endpoint.host = "127.0.0.1";
@@ -800,11 +813,11 @@ private slots:
         settings.setValue("signals/face/jawOpen/send", true);
         settings.setValue("osc/send", false); // a disabled master in an older setup does not block the signal
 
-        SignalPanel panel;
+        SignalPanel panel(loop);
         panel.update(frame(0.75));
         for (auto *receiver : {&first, &second}) {
             QTRY_VERIFY(receiver->hasPendingDatagrams());
-            QCOMPARE(receiver->receiveDatagram().data(), osc::encode({"/face/jawOpen", "f", {0.75}}));
+            QCOMPARE(receiver->receiveDatagram().data(), encodeDatagram({"/face/jawOpen", "f", {0.75f}}));
             QVERIFY(!receiver->hasPendingDatagrams());
         }
         QVERIFY(!inputOnly.hasPendingDatagrams());
@@ -816,7 +829,7 @@ private slots:
         send->setChecked(false);
         for (auto *receiver : {&first, &second}) {
             QTRY_VERIFY(receiver->hasPendingDatagrams());
-            QCOMPARE(receiver->receiveDatagram().data(), osc::encode({"/face/jawOpen", "f", {0.0}}));
+            QCOMPARE(receiver->receiveDatagram().data(), encodeDatagram({"/face/jawOpen", "f", {0.0f}}));
             QVERIFY(!receiver->hasPendingDatagrams());
         }
     }

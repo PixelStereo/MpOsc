@@ -2,7 +2,7 @@
 
 #include <pxs/Convert.h>
 #include <pxs/core/tree/parameter.h>
-#include <pxs/core/tree/tree.h>
+#include <pxs/core/tree/model.h>
 #include "SignalMeter.h"
 #include <pxs/DeviceManagerWindow.h>
 #include <pxs/devicemanager/Context.h>
@@ -39,8 +39,8 @@ FilterChain adapted(const FilterChain &chain, const QString &address)
     const auto offered = filtersOffered(address);
     FilterChain result;
     for (const auto &stage : chain) {
-        if (stage.kind == InteractionFilter::Math && stage.name.startsWith(QLatin1String("Invert"))) {
-            if (stage.name == QLatin1String("Invert")) // the second stage of an integer's inversion is left behind with it
+        if (stage.kind == InteractionFilter::Math && stage.name.rfind("Invert", 0) == 0) {
+            if (stage.name == "Invert") // the second stage of an integer's inversion is left behind with it
                 for (const auto &mine : invertChain(address)) result.push_back(mine);
         } else if (std::find(offered.begin(), offered.end(), stage.kind) != offered.end()) {
             result.push_back(stage);
@@ -50,8 +50,8 @@ FilterChain adapted(const FilterChain &chain, const QString &address)
 }
 }
 
-SignalPanel::SignalPanel(QWidget *parent, const QString &deviceName)
-    : QWidget(parent), devices(deviceName)
+SignalPanel::SignalPanel(pxs::core::net::Loop &loop, QWidget *parent, const QString &deviceName)
+    : QWidget(parent), devices(loop, deviceName)
 {
     restoreDevices(QSettings());
     restoreLandmarkDrawing(QSettings());
