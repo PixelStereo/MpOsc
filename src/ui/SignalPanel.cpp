@@ -7,8 +7,7 @@
 #include <pxs/DeviceManagerWindow.h>
 #include <pxs/devicemanager/Context.h>
 #include <pxs/devicemanager/Manager.h>
-#include <pxs/devicemanager/Pages.h>
-#include <pxs/devicemanager/RailIcons.h>
+#include <pxs/devicemanager/StandardPages.h>
 #include <QJsonDocument>
 #include "HoverHints.h"
 #include "SignalWidgets.h"
@@ -658,20 +657,13 @@ void SignalPanel::buildDeviceManager()
     namespace dm = pxs::devicemanager;
     deviceContext = std::make_unique<dm::Context>(devices, QStringLiteral("MpOsc"));
     auto *manager = new dm::Manager(*deviceContext);
-    const int page = manager->addPage({
-        QStringLiteral("OSC"), QStringLiteral("Receivers for enabled signals"), dm::railicons::osc,
-        new dm::OscPage(*deviceContext), dm::Kind::Osc, QStringLiteral("Nothing is sent to OSC devices."),
-        [this] {
-            int count = 0;
-            for (const auto *device : devices.all()) count += device->kind == dm::Kind::Osc;
-            return count;
-        },
-        [this] {
-            for (const auto id : oscOutputs)
-                if (devices.online(id)) return true;
-            return false;
-        }
-    });
+    auto osc = dm::pages::osc(*deviceContext);
+    osc.active = [this] { // lit by the receivers MpOsc sends to
+        for (const auto id : oscOutputs)
+            if (devices.online(id)) return true;
+        return false;
+    };
+    const int page = manager->addPage(std::move(osc));
     manager->showPage(page);
     deviceWindow = new pxs::devices::DeviceManagerWindow(this, manager);
 }
