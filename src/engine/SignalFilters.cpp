@@ -66,8 +66,7 @@ struct SignalFilter::Prepared {
     explicit Prepared(FilterChain chain) : filters(std::move(chain))
     {
         views.reserve(filters.size());
-        for (const auto &f : filters)
-            views.push_back({f.kind, f.enabled, f.a, f.b, f.c, f.d, f.op, &f.curve});
+        for (const auto &f : filters) views.push_back(pxs::core::filter::StageView::of(f));
     }
 };
 
