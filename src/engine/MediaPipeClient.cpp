@@ -48,6 +48,7 @@ MediaPipeClient::MediaPipeClient(QObject *parent) : QObject(parent)
             }
             watchdog.stop();
             busy = false;
+            ++results;
             emit resultReady(result);
         }
     });
@@ -77,6 +78,7 @@ void MediaPipeClient::start()
 {
     if (shuttingDown || worker.state() != QProcess::NotRunning) return;
     failing = false;
+    results = 0;
     log.clear();
     const auto root = runtimeFolder();
     const auto python = pythonExecutable(root);
@@ -128,7 +130,7 @@ void MediaPipeClient::fail(const QString &reason)
 
 void MediaPipeClient::restart()
 {
-    if (retried || shuttingDown) return;
+    if (shuttingDown || (retried && results < steadyResults)) return;
     retried = true;
     QTimer::singleShot(250, this, &MediaPipeClient::start);
 }
