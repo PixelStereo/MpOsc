@@ -1,5 +1,6 @@
 #include <pxs/ChainCards.h>
 #include <pxs/FilterEditor.h>
+#include "CameraChoice.h"
 #include "Configuration.h"
 #include "HoverHints.h"
 #include <pxs/LoopPump.h>
@@ -832,6 +833,21 @@ private slots:
             QCOMPARE(receiver->receiveDatagram().data(), encodeDatagram({"/face/jawOpen", "f", {0.0f}}));
             QVERIFY(!receiver->hasPendingDatagrams());
         }
+    }
+
+    void aCameraPluggedInLaterIsListedAndChosenWhenItIsTheWantedOne()
+    {
+        QComboBox choice;
+        listCameras(&choice, {}, "stage");
+        QCOMPARE(choice.count(), 0);
+        listCameras(&choice, {{"desk", "Desk"}}, "stage");
+        QCOMPARE(choice.currentText(), QString("Desk"));
+        listCameras(&choice, {{"new", "New"}, {"desk", "Desk"}}, "stage"); // another one leaves the one shown
+        QCOMPARE(choice.currentText(), QString("Desk"));
+        listCameras(&choice, {{"new", "New"}, {"desk", "Desk"}, {"stage", "Stage"}}, "stage");
+        QCOMPARE(choice.currentText(), QString("Stage"));
+        listCameras(&choice, {{"new", "New"}}, "stage");
+        QCOMPARE(choice.currentText(), QString("New"));
     }
 
     void whatAControlIsForIsSaidInTheStatusBar()
