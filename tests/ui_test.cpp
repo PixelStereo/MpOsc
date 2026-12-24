@@ -37,6 +37,7 @@
 #include <QToolButton>
 #include <QToolTip>
 #include <QTreeWidget>
+#include <QUdpSocket>
 #include <QtTest>
 
 namespace {
