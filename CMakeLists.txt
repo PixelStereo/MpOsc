@@ -42,6 +42,18 @@ if(MPOSC_BUILD_GUI OR MPOSC_BUILD_HEADLESS)
     set_target_properties(mposc_engine PROPERTIES AUTOMOC ON)
     target_include_directories(mposc_engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(mposc_engine PUBLIC mposc_detection Qt6::Core Qt6::Gui Qt6::Multimedia)
+    if(MPOSC_TESTS AND UNIX)
+        find_package(Python3 QUIET COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND)
+            add_executable(mposc_worker_test tests/worker_test.cpp)
+            target_link_libraries(mposc_worker_test PRIVATE mposc_engine)
+            target_compile_definitions(mposc_worker_test PRIVATE PYTHON="${Python3_EXECUTABLE}")
+            # Its stand-in runtime is written beside it, away from the real one
+            set_target_properties(mposc_worker_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/worker-test")
+            add_test(NAME worker COMMAND mposc_worker_test)
+            set_tests_properties(worker PROPERTIES TIMEOUT 40)
+        endif()
+    endif()
 endif()
 if(MPOSC_BUILD_HEADLESS)
     add_executable(mposc-cli src/app/headless.cpp)
@@ -73,7 +85,7 @@ add_subdirectory(third_party/pxs-texshare EXCLUDE_FROM_ALL)
 qt_add_executable(MpOsc WIN32 MACOSX_BUNDLE
     src/app/main.cpp src/app/Configuration.cpp src/app/SelfTest.cpp src/app/SelfTest.h
     src/engine/OmtVideo.cpp src/engine/NdiVideo.cpp src/engine/Destinations.cpp src/engine/SignalFilters.cpp src/engine/SignalFilters.h
-    src/ui/About.cpp src/ui/About.h src/ui/HoverHints.cpp src/ui/HoverHints.h src/ui/SignalMeter.h src/ui/SignalPanel.cpp src/ui/SignalPanel.h src/ui/SignalWidgets.h
+    src/ui/About.cpp src/ui/About.h src/ui/CameraChoice.h src/ui/HoverHints.cpp src/ui/HoverHints.h src/ui/SignalMeter.h src/ui/SignalPanel.cpp src/ui/SignalPanel.h src/ui/SignalWidgets.h
     src/ui/Theme.cpp src/ui/TrackingOverlay.cpp
     src/ui/VideoPreview.h)
 # Sources include each other by file name: engine (no widgets), ui (widgets), app (entry point and self-test)

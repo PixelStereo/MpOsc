@@ -9,7 +9,8 @@
 
 class QImage;
 
-// Owns the Python MediaPipe worker: starts it (once more on failure, on CPU), sends one frame at a time and
+// Owns the Python MediaPipe worker: starts it (once more on failure, on CPU; again after
+// each failure of a worker that had been answering for a while), sends one frame at a time and
 // reports each reply. Nothing here knows about the interface.
 class MediaPipeClient : public QObject {
     Q_OBJECT
@@ -36,7 +37,9 @@ private:
 
     QProcess worker;
     QTimer watchdog;
+    static constexpr int steadyResults = 100; // answered this many: its next failure is a new one
     qint64 frameId = 0;
+    int results = 0; // since it started
     QByteArray log;
     bool ready = false, busy = false, retried = false, shuttingDown = false, failing = false;
 };

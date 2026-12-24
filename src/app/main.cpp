@@ -1,4 +1,5 @@
 #include "AnalysisFrame.h"
+#include "CameraChoice.h"
 #include "SliderField.h"
 #include "Destinations.h"
 #include "Configuration.h"
@@ -86,9 +87,8 @@ public:
         auto *fileLayout = new QHBoxLayout(filePage);
         fileLayout->setContentsMargins(0, 0, 0, 0);
         cameraChoice = new QComboBox;
-        for (const auto &device : QMediaDevices::videoInputs()) cameraChoice->addItem(device.description(), device.id());
-        const int previousCamera = cameraChoice->findData(settings.value("video/cameraId").toByteArray());
-        if (previousCamera >= 0) cameraChoice->setCurrentIndex(previousCamera);
+        wantedCamera = settings.value("video/cameraId").toByteArray();
+        connect(cameraChoice, &QComboBox::activated, this, [this] { wantedCamera = cameraChoice->currentData().toByteArray(); });
         cameraQuality = new QComboBox;
         cameraQuality->setToolTip("Resolution requested from the camera. Lower values reduce USB bandwidth and decoding work. "
                                   "Detection runs on a smaller copy anyway (see Analysis size).");
@@ -99,7 +99,8 @@ public:
         cameraQuality->addItem("Camera: 480p", qint64(640) * 480);
         auto *startCamera = new QPushButton("Start camera");
         startCameraButton = startCamera;
-        startCamera->setEnabled(cameraChoice->count() != 0);
+        refreshCameras();
+        connect(&mediaDevices, &QMediaDevices::videoInputsChanged, this, [this] { refreshCameras(); });
         auto *open = new QPushButton("Browse…");
         fileName = new QLabel("Choose a movie file");
         fileName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -486,13 +487,23 @@ public:
         timer.start(8);
     }
 
+    // A camera plugged in or out while the application runs
+    void refreshCameras()
+    {
+        QList<QPair<QByteArray, QString>> cameras;
+        for (const auto &device : QMediaDevices::videoInputs()) cameras.append({device.id(), device.description()});
+        listCameras(cameraChoice, cameras, wantedCamera);
+        startCameraButton->setEnabled(!cameras.isEmpty());
+    }
+
     void storeSettings(QSettings &settings)
     {
         settings.setValue("window/search", signalPanel->filter());
         settings.setValue("window/geometry", saveGeometry());
         settings.setValue("window/split", split->saveState());
-        if (cameraChoice->currentIndex() >= 0)
-            settings.setValue("video/cameraId", cameraChoice->currentData());
+        // The one chosen, even if it is unplugged now
+        if (!wantedCamera.isEmpty()) settings.setValue("video/cameraId", wantedCamera);
+        else if (cameraChoice->currentIndex() >= 0) settings.setValue("video/cameraId", cameraChoice->currentData());
         settings.setValue("video/trackingMask", trackingMask());
         settings.setValue("video/sharedFlip", video.sharedFlip());
         if (const auto *mode = inputModes->checkedButton()) settings.setValue("video/inputMode", mode->property("sourceKey"));
@@ -831,7 +842,8 @@ private:
         signalPanel->clear();
         restoreGeometry(local.value("window/geometry").toByteArray());
         split->restoreState(local.value("window/split").toByteArray());
-        const int camera = cameraChoice->findData(local.value("video/cameraId").toByteArray());
+        wantedCamera = local.value("video/cameraId").toByteArray();
+        const int camera = cameraChoice->findData(wantedCamera);
         cameraChoice->setCurrentIndex(camera >= 0 ? camera : (cameraChoice->count() > 0 ? 0 : -1));
 #ifdef Q_OS_MACOS
         video.setSharedFlip(local.value("video/sharedFlip", true).toBool());
@@ -1152,6 +1164,8 @@ private:
     }
 
     QComboBox *cameraChoice;
+    QByteArray wantedCamera;
+    QMediaDevices mediaDevices;
     QPushButton *faceTracking, *handTracking, *bodyTracking;
     QLabel *resolution, *telemetry;
     QSize sourceSize, analysedSize;
